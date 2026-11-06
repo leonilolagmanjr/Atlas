@@ -100,7 +100,16 @@ def _recording_runner():
                     },
                 )
             if name == "web.fetch":
-                return None
+                url = str(parameters.get("url") or "")
+                return ToolResult(
+                    success=True,
+                    status="completed",
+                    output={
+                        "url": url,
+                        "title": "Page",
+                        "text": "Python 3.14 is the latest version, released in 2024.",
+                    },
+                )
             return ToolResult.failure(f"no fake output for {name}", recoverable=True)
 
     return RecordingRunner()

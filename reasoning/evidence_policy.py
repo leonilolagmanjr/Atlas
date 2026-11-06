@@ -36,10 +36,31 @@ from reasoning.semantic_request import (
     EVIDENCE_UNNECESSARY,
     FRESHNESS_CURRENT,
     FRESHNESS_STABLE,
+    OP_ACT,
+    OP_CREATE,
     SemanticRequest,
 )
 
 logger = logging.getLogger(__name__)
+
+#: A capability that performs research. An action request that already carries one
+#: genuinely needs external facts; one that does not is a pure local action.
+_RESEARCH_CAPABILITIES: frozenset[str] = frozenset(
+    {"web.search", "web.research", "web.fetch", "knowledge_search"}
+)
+
+
+def _plan_wants_research(task: Any) -> bool:
+    """True when the task's own plan already contains a research capability."""
+
+    if task is None:
+        return False
+    planned = {
+        str(action.capability)
+        for action in (getattr(task, "actions", None) or [])
+        if getattr(action, "capability", None)
+    }
+    return bool(planned & _RESEARCH_CAPABILITIES)
 
 # -- answerability statuses ---------------------------------------------------
 
@@ -186,6 +207,7 @@ class EvidencePolicy:
         *,
         question: str = "",
         temporal_period: str = "",
+        task: Any = None,
     ) -> EvidenceDecision:
         """Return the evidence decision for a semantic reading.
 
@@ -222,6 +244,15 @@ class EvidencePolicy:
             # being defined, never a live fact, and never a ranking over candidates.
             decision.requirement = EVIDENCE_UNNECESSARY
             decision.freshness = FRESHNESS_STABLE
+        elif reading.operation in {OP_ACT, OP_CREATE} and not _plan_wants_research(task):
+            # An action request is about doing, not about knowing. This must be
+            # honoured *here*, in the authoritative policy, because the branches
+            # below re-force REQUIRED from freshness alone: a temporal relation
+            # inherited from conversation context ("...and open Notepad") made
+            # "Open Notepad." require current information and search the web. An
+            # action that truly needs external facts carries a research capability
+            # in its own plan, which is what the helper checks.
+            decision.requirement = EVIDENCE_UNNECESSARY
         elif reading.current_knowledge or reading.latest_request or reading.most_recent_request \
                 or (reading.ranking and not _is_temporal_superlative(reading)) \
                 or reading.dynamic_quantity:

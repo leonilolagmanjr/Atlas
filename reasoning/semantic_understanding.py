@@ -62,6 +62,14 @@ from reasoning.semantic_request import (
     SemanticRequest,
 )
 
+#: The conversation runtime's small-talk vocabulary, reused so the evidence policy
+#: and the turn classifier agree on what a greeting is. Imported lazily (see
+#: :func:`_smart_talk`) because the runtime imports this package.
+def _small_talk() -> frozenset[str]:
+    from memory.conversation_runtime import _SMALL_TALK
+
+    return _SMALL_TALK
+
 logger = logging.getLogger(__name__)
 
 
@@ -208,6 +216,7 @@ class SemanticUnderstanding:
         reading.indirect_request = bool(structure.indirect_request)
         reading.explanatory = bool(structure.explanatory)
         reading.definition = bool(structure.definition)
+        reading.entity_lookup = bool(structure.entity_lookup)
         reading.value_seeking = bool(structure.value_seeking)
         # ``dynamic_quantity`` means "the answer is a *value* that changes and must
         # be looked up" (a price, a subscriber count, a version). It is deliberately
@@ -217,12 +226,40 @@ class SemanticUnderstanding:
         # event question. Currency is read from the value vocabulary, not inferred
         # from freshness.
         reading.dynamic_quantity = bool(not reading.event_result and reading.value_seeking)
+        # Freshness is decided before anything that consumes it: ``current_knowledge``
+        # is a summary of the freshness decision plus the structural facts, and
+        # ``stable_knowledge`` below asks whether the request is a non-current
+        # explain/identify request. Computing freshness first keeps the three in
+        # agreement instead of letting stable_knowledge read a not-yet-set field.
+        reading.freshness_requirement = _freshness_for(task, structure)
+        # Now that freshness is known, summarize it. A *definition* is stable
+        # whatever vocabulary it contains, so it never counts as current knowledge.
+        reading.current_knowledge = (
+            reading.freshness_requirement == FRESHNESS_CURRENT
+            or structure.intrinsically_current
+            or structure.event_result
+            or structure.deictic_time_question
+            or bool(reading.latest_request)
+        ) and not reading.definition
+        # The operation is derived from the plan's capabilities and the structural
+        # shape, so it is computed before anything that consumes it. The
+        # stable_knowledge test below asks whether the request is an
+        # explain/identify request that is not current, ranking, or a live
+        # quantity; it needs the final operation, not the field's default.
+        reading.operation = _operation_for(task, structure, subject=subject)
         reading.stable_knowledge = (
             # A definition is established knowledge by construction, whatever noun
             # it names ("what does \"current\" mean in physics?").
             reading.definition
             or (
-                not (reading.current_knowledge or reading.ranking or reading.dynamic_quantity)
+                # Stable: an explain/identify request that is not current, not a
+                # ranking, and not a live quantity.
+                not (
+                    reading.current_knowledge
+                    or reading.ranking
+                    or reading.dynamic_quantity
+                    or reading.entity_lookup
+                )
                 and reading.operation in {OP_EXPLAIN, OP_IDENTIFY}
             )
         )
@@ -250,23 +287,12 @@ class SemanticUnderstanding:
         ) or bool(intent_context.get("has_reference"))
         reading.subject_is_referent = structure.anaphoric or reading.contextual
 
-        # -- operation ----------------------------------------------------------
-        reading.operation = _operation_for(task, structure, subject=subject)
-
         # -- goal (plain language) ---------------------------------------------
+        # ``operation`` was already derived above, before stable_knowledge and
+        # the evidence policy consumed it, so the goal description is consistent
+        # with the rest of the reading.
         reading.goal = _goal_text(reading, structure)
 
-        # -- freshness & evidence ----------------------------------------------
-        reading.freshness_requirement = _freshness_for(task, structure)
-        # Now that freshness is known, summarize it. A *definition* is stable
-        # whatever vocabulary it contains, so it never counts as current knowledge.
-        reading.current_knowledge = (
-            reading.freshness_requirement == FRESHNESS_CURRENT
-            or structure.intrinsically_current
-            or structure.event_result
-            or structure.deictic_time_question
-            or bool(reading.latest_request)
-        ) and not reading.definition
         reading.evidence_requirement, evidence_notes = _evidence_for(reading, structure, task)
 
         # -- ambiguity ----------------------------------------------------------
@@ -566,6 +592,92 @@ def _freshness_for(task: Task | None, structure: StructuralReading) -> str:
     return FRESHNESS_ANY
 
 
+#: Read-only local capabilities. A plan built only from these is answered from
+#: this machine; the public web cannot observe local state, so no evidence step is
+#: required (and reaching for one would be wrong).
+_LOCAL_READ_CAPABILITIES: frozenset[str] = frozenset(
+    {
+        "filesystem.list", "filesystem.read", "filesystem.search",
+        "filesystem.search_content", "filesystem.metadata",
+        "system.info", "processes.list", "computer.observe",
+        "computer.vision_observe", "computer.find", "computer.windows",
+    }
+)
+
+
+
+def _resolved_locally_read(task: Task | None) -> bool:
+    """True when the interpreter resolved this request to local read capabilities.
+
+    A hybrid (a plan that also names a web capability) is deliberately excluded: the
+    external facts are genuinely required there and must not be suppressed.
+    """
+
+    if task is None:
+        return False
+    planned = {str(action.capability) for action in (task.actions or []) if action.capability}
+    if not planned:
+        return False
+    if planned & {"web.search", "web.research", "web.fetch", "knowledge_search"}:
+        return False
+    return bool(planned & _LOCAL_READ_CAPABILITIES)
+
+
+def _is_conversational(reading: SemanticRequest, structure: StructuralReading) -> bool:
+    """True when a turn is conversation, not a request for information.
+
+    A greeting, an acknowledgement, or small talk names no informational goal and
+    asks nothing about the world, so it must never trigger research. This is read
+    from the *existing* semantic reading - the turn's own operation and structural
+    shape - plus the conversation runtime's own small-talk vocabulary, which is the
+    architectural owner of that concept, rather than from a second keyword list
+    that could drift from the rest of the system.
+
+    Directive and creative turns are handled by their own branches (action /
+    transform / create) before this point, so they are not misread here.
+    """
+
+    # The turn's subject, when it is a bare greeting/acknowledgement word, is not
+    # an external entity to look up: "hi" and "thanks" name nothing.
+    subject = str(reading.subject or "").casefold().strip(" ?.!,")
+    if subject and subject in _small_talk():
+        return True
+
+    informational_ops = {OP_EXPLAIN, OP_IDENTIFY, OP_RETRIEVE}
+    if reading.operation not in informational_ops:
+        return reading.operation not in {OP_ACT, OP_CREATE, OP_TRANSFORM}
+    if structure.question_form:
+        return False
+    # A non-question "explain/identify" reading whose subject is not a real
+    # external entity is conversation, not a factual request.
+    return not _is_informational_subject(reading)
+
+
+def _is_informational_subject(reading: SemanticRequest) -> bool:
+    """True when the reading names a real external entity to look up.
+
+    Reuses the subject-validity rules the subject resolver already applies: a
+    greeting, a directive fragment, a temporal-only phrase, or self-reference is
+    not an informational subject.
+    """
+
+    subject = str(reading.subject or "").strip()
+    if not subject:
+        return False
+    if (
+        _is_self_referential(subject)
+        or _looks_like_instruction(subject)
+        or _is_temporal_only(subject)
+    ):
+        return False
+    if subject.casefold().strip(" ?.!,") in _small_talk():
+        return False
+    # A local request is answered by observation, not by looking an entity up.
+    if reading.local:
+        return False
+    return True
+
+
 def _evidence_for(
     reading: SemanticRequest,
     structure: StructuralReading,
@@ -588,6 +700,43 @@ def _evidence_for(
     #    requirement - the classic metalinguistic false positive.
     if reading.definition:
         notes.append("the request asks for the meaning of a term; stable knowledge")
+        return EVIDENCE_UNNECESSARY, notes
+
+    # 0b. An action request is about *doing*, not about *knowing*, so it is exempt
+    #     before any current-information reasoning. A temporal relation inherited
+    #     from conversation context ("...and open Notepad") describes when the
+    #     action happens - it does not make the action a fact to look up. This is
+    #     checked early because the current/latest branches below would otherwise
+    #     claim it: live testing showed "Open Notepad." firing a spurious public
+    #     web search. An action that genuinely needs external facts still gets them
+    #     through its own planned research capability (the interpreter plans
+    #     web.research for "search the web for X and write it down"), so the plan is
+    #     inspected rather than the inherited current-information flag - that flag
+    #     is set before this policy runs and would otherwise mask the exemption.
+    if reading.operation in {OP_ACT, OP_CREATE} and not _plan_wants_research(task):
+        notes.append("the request performs a local action; no external knowledge required")
+        return EVIDENCE_UNNECESSARY, notes
+
+    # 0c. Stable factual knowledge is answerable from established knowledge.
+    #
+    #     This is the deliberate, enumerated exception to the evidence-first
+    #     default below. A definition ("what does \"current\" mean"), an
+    #     explanation of how something works ("how does a bloom filter work"),
+    #     or a request to identify a stable concept ("what is HTTP") has an
+    #     answer that does not change and is not a live event outcome, so
+    #     reaching for the web would be noise rather than verification. The
+    #     complementary cases - a ranking, a current fact, a live value, an
+    #     event result, a named external entity - are NOT stable and fall
+    #     through to the evidence-first default.
+    #
+    #     ``stable_knowledge`` is computed from the final operation and the
+    #     freshness decision, so it is the same signal the answerability gate
+    #     and the reasoning engine consume downstream.
+    if reading.stable_knowledge:
+        notes.append(
+            "the request is about stable factual knowledge; answered from established "
+            "knowledge rather than fresh retrieval"
+        )
         return EVIDENCE_UNNECESSARY, notes
 
     # Priority 1: a ranking/comparison or current/latest fact is not answerable
@@ -623,6 +772,18 @@ def _evidence_for(
         notes.append("the request is about this machine; answered from observation")
         return EVIDENCE_UNNECESSARY, notes
 
+    # 3b. A request the interpreter already resolved to a purely local read
+    #     capability (a folder listing, a file read, a machine observation) is
+    #     answered from this machine. Reaching for public web evidence would be
+    #     both wrong and slower: the answer is about local state, which no search
+    #     engine can provide. A plan that also names a web capability is a genuine
+    #     hybrid and is left to the evidence-first branches below.
+    if _resolved_locally_read(task):
+        notes.append(
+            "the interpreter resolved this to a local capability; answered locally"
+        )
+        return EVIDENCE_UNNECESSARY, notes
+
     # 4. A transformation/creation of *given* content needs no new evidence.
     if reading.operation in {OP_TRANSFORM, OP_CREATE} and not _needs_new_facts(task):
         notes.append("the request reshapes content Atlas already has")
@@ -636,30 +797,51 @@ def _evidence_for(
         notes.append("a current-events question with no subject; nothing can be retrieved yet")
         return EVIDENCE_REQUIRED, notes
 
-    # 5. An action request is about doing, not about knowing.
-    if reading.operation == OP_ACT:
-        notes.append("the request performs an action; no external knowledge required")
-        return EVIDENCE_UNNECESSARY, notes
+    # A transformation of content Atlas already has needs no new evidence.
 
-    # 6. Stable factual knowledge the model holds reliably.
-    if reading.freshness_requirement == FRESHNESS_STABLE:
-        notes.append("stable factual knowledge; no external evidence necessary")
-        return EVIDENCE_UNNECESSARY, notes
-
-    # 7. An information request about a real external entity. The answer *may*
-    #    depend on current/public information, so evidence materially improves
-    #    reliability even though it is not strictly required.
+    # 6. Evidence-first default for factual questions.
     #
-    #    An *explanatory* question is excluded: "Why did the 2024 Lakers win?" asks
-    #    Atlas to reason about a subject it already knows, not to find information
-    #    about an entity, so it is answerable from knowledge.
+    #    A question about the world is a request for a *factual claim*, and Atlas
+    #    cannot establish that a fact is true (or that its memory of it is not
+    #    stale or wrong) without checking it. Treating a grammatically "stable"
+    #    question as answerable from model memory is the bypass this gate exists to
+    #    remove: live testing had Atlas answer "who won the nba finals in 2015?"
+    #    with the wrong team, from memory, with no research. The policy is
+    #    therefore: **research first by default for a factual question**, and the
+    #    gate blocks the answer if usable evidence does not come back.
+    #
+    #    The exempt cases are enumerated above and below and are the only things
+    #    that legitimately need no research: a definition (metalinguistic), a
+    #    local observation, a transformation of content Atlas already has, an
+    #    action, and a non-question/conversational turn (a greeting, an
+    #    acknowledgement, small talk).
+    #
+    #    Question form is read from the structural reading (the authoritative
+    #    grammatical shape); ``reading.subject`` ensures there is something to look
+    #    up, so a subjectless remark is not forced into a search.
+    if structure.question_form and reading.subject and not _is_conversational(reading, structure):
+        notes.append(
+            "a factual question about the world; the answer is a claim that must be "
+            "supported by retrieved evidence, not model memory"
+        )
+        return EVIDENCE_REQUIRED, notes
+
+    # 7. A non-question information request about a real external entity. Reached
+    #    when the reading names an external subject but is not phrased as a
+    #    question ("tell me about the Roman Empire", "summarize the history of
+    #    Rome"). This is still a request for factual content, so evidence is
+    #    required for the same reason as priority 6.
     if (
         reading.subject
+        and not reading.subject_is_referent
         and reading.operation in {OP_EXPLAIN, OP_IDENTIFY, OP_RETRIEVE}
-        and not reading.explanatory
+        and not _is_conversational(reading, structure)
     ):
-        notes.append("external entity; public information may improve reliability")
-        return EVIDENCE_PREFERRED, notes
+        notes.append(
+            "an information request about an external entity; evidence is required "
+            "to state a factual claim"
+        )
+        return EVIDENCE_REQUIRED, notes
 
     # 8. An explicit evidence demand the user made (the interpreter's own flag
     #    or an explicit source entity) always wins.
@@ -668,6 +850,21 @@ def _evidence_for(
         return EVIDENCE_REQUIRED, notes
 
     return EVIDENCE_UNNECESSARY, notes
+
+
+def _plan_wants_research(task: Task | None) -> bool:
+    """True when the interpreter's own plan already contains a research step.
+
+    This is the signal an action request needs to decide whether external facts are
+    genuinely required. It reads the *plan*, not the inherited
+    ``current_information_required`` flag, because that flag is set by earlier
+    heuristics and would mask the action exemption for a plain local action.
+    """
+
+    if task is None:
+        return False
+    planned = {str(action.capability) for action in (task.actions or []) if action.capability}
+    return bool(planned & {"web.search", "web.research", "web.fetch", "knowledge_search"})
 
 
 def _needs_new_facts(task: Task | None) -> bool:

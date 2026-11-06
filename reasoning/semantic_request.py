@@ -158,6 +158,9 @@ class SemanticRequest:
     #: True when the request asks for the factual outcome of an event in any
     #: surface form ("won", "took the title", "was crowned", "ended up winning").
     event_result: bool = False
+    #: The specific event or term extracted when event_result is True
+    #: (e.g., "NBA Finals" from "Who won the NBA Finals?").
+    event_result_term: str = ""
     #: True when the request names a *time window* instead of an event ("What
     #: happened last night?"). The window is the subject of the lookup.
     deictic_time_question: bool = False
@@ -177,6 +180,12 @@ class SemanticRequest:
     #: is stable knowledge, so temporal vocabulary in it is the subject, not a
     #: freshness requirement.
     definition: bool = False
+    #: True when the request asks about a *named external entity* ("Who is
+    #: MrBeast?", "Tell me about MrBeast.", "Search MrBeast.") rather than a
+    #: concept ("What is Minecraft?", "How does a bloom filter work?"). An entity
+    #: may have changed since it was last memorised, so it may warrant external
+    #: evidence even when the request is not current, ranking, or a live value.
+    entity_lookup: bool = False
     #: True when the answer is the current *value* of something (a price, a count, a
     #: version). Distinct from an event outcome: the information need is a quantity.
     value_seeking: bool = False
@@ -228,7 +237,7 @@ class SemanticRequest:
             "subject_is_referent": self.subject_is_referent,
             "notes": list(self.notes),
             "model_assisted": self.model_assisted,
-            "stable_knowledge": self.stable_knowledge,
+"stable_knowledge": self.stable_knowledge,
             "current_knowledge": self.current_knowledge,
             "historical_knowledge": self.historical_knowledge,
             "latest_request": self.latest_request,
@@ -239,11 +248,13 @@ class SemanticRequest:
             "objective_criterion": self.objective_criterion,
             "final_event_result": self.final_event_result,
             "event_result": self.event_result,
+            "event_result_term": self.event_result_term,
             "deictic_time_question": self.deictic_time_question,
             "unanchored_event_question": self.unanchored_event_question,
             "indirect_request": self.indirect_request,
             "explanatory": self.explanatory,
             "definition": self.definition,
+            "entity_lookup": self.entity_lookup,
             "value_seeking": self.value_seeking,
             "temporal_relation": self.temporal_relation,
         }

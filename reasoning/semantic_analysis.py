@@ -446,6 +446,12 @@ class StructuralReading:
     definition: bool = False
     #: The term the user asked to have defined, when it could be isolated.
     definition_term: str = ""
+    #: True when the request asks about a *named external entity* ("Who is
+    #: MrBeast?", "Tell me about MrBeast.", "Search MrBeast.") rather than a
+    #: concept ("What is Minecraft?", "How does a bloom filter work?"). An entity
+    #: may have changed since it was last memorised, so it may warrant external
+    #: evidence even when the request is not current, ranking, or a live value.
+    entity_lookup: bool = False
     markers: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -473,6 +479,7 @@ class StructuralReading:
             "explanatory": self.explanatory,
             "definition": self.definition,
             "definition_term": self.definition_term,
+            "entity_lookup": self.entity_lookup,
             "markers": list(self.markers),
         }
 
@@ -565,6 +572,37 @@ _QUESTION_RE = re.compile(
     re.IGNORECASE,
 )
 
+#: A request about a *named external entity* rather than a concept.
+#
+# The lead asks about an entity ("who is", "tell me about", "search", "look
+# up", "what do you know about") and the subject is a real thing to look up.
+# This is deliberately NOT gated on any particular name: "Who is Jimmy
+# Donaldson?" and "Who is MrBeast?" must reach the same reading, and "What is
+# Minecraft?" must not. The distinction is the *frame*, not the vocabulary.
+_ENTITY_LOOKUP_RE = re.compile(
+    r"^(?:please\s+|can you\s+|could you\s+|do you know\s+|"
+    r"I (?:need|want|'d like) to know\s+|find out\s+|would you\s+mind\s+)*"
+    r"(?:"
+    # Direct questions about an entity: "Who is MrBeast?", "Who was the winner?"
+    r"\b(?:who|whom|which)\s+(?:is|are|was|were)\b"
+    # "What do you know about MrBeast?" / "What do you have on MrBeast?" - the
+    # entity is the object of the preposition.
+    r"|\bwhat\s+(?:do|does)\s+(?:you|we)\s+(?:know|have)\s+(?:about|on)\b"
+    # "Tell me about MrBeast." / "Give me information about MrBeast." / "Get me
+    # info about X" - an entity lookup whose lead is an information request
+    # rather than a question. An optional information noun may sit between the
+    # lead and "about".
+    r"|\b(?:tell|let\s+me|give|get|fetch|provide|share)\s+(?:me|us)\s+"
+    r"(?:some\s+|more\s+|all\s+|full\s+|detailed\s+)?"
+    r"(?:information|info|details|data)?\s*about\b"
+    # Explicit lookup verbs: "Search MrBeast.", "Look up MrBeast.", "Find X."
+    r"|\b(?:search|look\s+up|find|check|track|follow)\b"
+    # "What is the latest/current/recent X?" names a time-bound entity.
+    r"|\bwhat(?:'s|\s+is)\s+(?:the\s+)?(?:latest|current|recent)\b"
+    r")",
+    re.IGNORECASE,
+)
+
 
 def analyze_structure(text: str) -> StructuralReading:
     """Return the grammatical structure of ``text`` (no capability decisions)."""
@@ -612,6 +650,25 @@ def analyze_structure(text: str) -> StructuralReading:
             (group for group in definition.groups() if group),
             "",
         ).strip()
+
+    # -- entity lookup ---------------------------------------------------------
+    # A request that asks about a *named external entity* ("Who is MrBeast?",
+    # "Tell me about MrBeast.", "Search MrBeast.", "What do you know about
+    # MrBeast?") is different in kind from a request about a *concept* ("What is
+    # Minecraft?", "How does a bloom filter work?"). The entity form asks for
+    # information about something that may have changed - a person's subscriber
+    # count, a company's current product line, a public figure's recent
+    # statements - so it may warrant external evidence. The concept form asks
+    # for an explanation or definition, which is stable knowledge.
+    #
+    # This is a structural signal, not a keyword list: it is the combination of
+    # an entity-looking subject with an interrogative or lookup lead, and it
+    # must not be gated on recognising any particular name. "Who is Jimmy
+    # Donaldson?" and "Who is MrBeast?" reach the same reading; "What is
+    # Minecraft?" and "What is HTTP?" reach a different one.
+    reading.entity_lookup = bool(_ENTITY_LOOKUP_RE.search(stripped))
+    if reading.entity_lookup:
+        reading.markers.append("entity_lookup")
 
     # -- comparison / ranking --------------------------------------------------
     # An ordinal "#1"/"number one"/"no. 1" is a ranking claim whose marker is not

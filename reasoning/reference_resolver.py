@@ -82,10 +82,17 @@ _PRODUCING_VERBS_RE = re.compile(
     re.IGNORECASE,
 )
 
-#: Destination phrases whose object is a reference ("put that in Notepad").
+#: A noun naming a referent artifact (something Atlas produced earlier). Shared by
+#: the destination-phrase and demonstrative patterns so "put the summary in X",
+#: "the above answer", and "put that in X" are all recognised as references.
+_REFERENT_NOUN = (
+    r"the\s+(?:previous\s+)?(?:result|answer|summary|output|text|response|"
+    r"content|report|message)"
+)
+
 _PUT_REFERENCE_RE = re.compile(
-    r"\b(?:put|place|write|paste|type|save|store|copy|add|insert|dump)\s+"
-    r"(?:that|this|it|them|those|these|the\s+(?:previous\s+)?(?:result|answer|summary|output|text))\b",
+    rf"\b(?:put|place|write|paste|type|save|store|copy|add|insert|dump)\s+"
+    rf"(?:that|this|it|them|those|these|{_REFERENT_NOUN})\b",
     re.IGNORECASE,
 )
 #: "which one" / "which of them" selection over previous results.
@@ -93,6 +100,14 @@ _WHICH_ONE_RE = re.compile(r"\bwhich\s+(?:one|of\s+them|of\s+those|one\s+should|
 #: "the previous one/answer/result".
 _PREVIOUS_RE = re.compile(
     r"\bthe\s+(?:previous|last|earlier|prior)\s+(?:one|answer|result|output|summary|text|response)\b",
+    re.IGNORECASE,
+)
+#: A demonstrative reference to what was just shown: "the above", "the text
+#: above", "the result above". This is the same class of reference as "that" - a
+#: pointer to earlier output - so it must resolve to previous output rather than
+#: being read as a fresh request.
+_ABOVE_RE = re.compile(
+    r"\b(?:the\s+)?(?:above|preceding|foregoing)(?:\s+(?:text|answer|result|summary|output|content))?\b",
     re.IGNORECASE,
 )
 #: An explicit application named as a destination / open target.
@@ -417,6 +432,19 @@ class ReferenceResolver:
             resolved.target = resolved.target or "previous_output"
             if "the previous result" not in resolved.notes:
                 resolved.notes.append("reference to previous result")
+
+        # 5b. A demonstrative reference to what was just shown ("the above",
+        #     "the text above", "the preceding result"). Same class as "that": a
+        #     pointer to earlier output that must be transferred, not regenerated.
+        if _ABOVE_RE.search(lowered):
+            resolved.has_reference = True
+            resolved.inherit = True
+            resolved.target = resolved.target or "previous_output"
+            resolved.notes.append("reference to the above content")
+            destination = self._extract_destination(text)
+            if destination and not resolved.destination:
+                resolved.destination = destination
+                resolved.notes.append(f"deliver previous output to {destination}")
 
         # 6. "which one should I use?" selection over previous results.
         if _WHICH_ONE_RE.search(text):

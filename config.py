@@ -179,7 +179,7 @@ MAX_REASONING_SOURCES: int = 3
 # question, Atlas answers from the model and/or the web instead of failing.
 ENABLE_GENERAL_QUESTION_FALLBACK: bool = True
 # Web research: how many result pages the reasoning layer reads per request.
-WEB_RESEARCH_MAX_PAGES: int = 2
+WEB_RESEARCH_MAX_PAGES: int = 5
 # Web research: how many search results to request per query.
 WEB_RESEARCH_MAX_RESULTS: int = 6
 # Bounded content search over allowed folders (filesystem.search_content).

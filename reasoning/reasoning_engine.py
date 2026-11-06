@@ -21,7 +21,7 @@ from reasoning.evidence_manager import EvidenceManager
 from reasoning.query_router import QueryRouter, RoutingSignals
 from reasoning.reasoning_models import (
     ReasoningDecision, ReasoningStage, ReasoningTrace,
-    RequestType, ResponseMode, SourceType,
+    RequestType, ResponseMode, SourceType, ConfidenceLevel,
 )
 from reasoning.self_introspection import SelfIntrospection
 from reasoning.source_selector import SourceSelector
@@ -50,6 +50,40 @@ _READ_TOOLS = frozenset({
     "computer.windows", "computer.observe",
     "computer.vision_observe", "computer.find",
 })
+
+
+def _target_terms(target: str) -> list[str]:
+    """Word tokens of an evidence target, for a cheap relevance pre-check."""
+
+    return re.findall(r"[a-z0-9]+", (target or "").casefold())
+
+
+def _evidence_target(task: Task, question: str) -> str:
+    """The subject a retrieved source must actually match to count as evidence.
+
+    This is what ``validate_content`` compares a page against. When it is empty,
+    validation cannot reject anything (there is no target to be missing), so an
+    unrelated search result is accepted and a confident but unsupported answer can
+    be grounded on it. The value is therefore taken from the same authoritative
+    reading the rest of the pipeline uses, in order of specificity:
+
+    1. the semantic layer's resolved subject (what the request is *about*);
+    2. the interpreter's extracted topic / normalized topic;
+    3. the recomposed research query, with task vocabulary left in place;
+    4. the raw question as a last resort, so a target always exists.
+    """
+
+    reading = getattr(task, "semantic_reading", None) or {}
+    if isinstance(reading, Mapping):
+        subject = str(reading.get("subject") or "").strip()
+        if subject:
+            return subject
+    entities = getattr(task, "entities", None) or {}
+    for key in ("topic", "normalized_topic", "raw_topic", "research_query"):
+        value = str(entities.get(key) or "").strip()
+        if value:
+            return value
+    return str(getattr(task, "research_query", "") or question or "").strip()
 
 
 @dataclass
@@ -143,11 +177,16 @@ class ReasoningEngine:
         if evidence_state is None:
             from models_task import EvidenceState
             evidence_state = EvidenceState(
-                target=task.entities.get("topic") or "",
+                target=_evidence_target(task, question),
                 goal="find_information",
                 required_content_type=task.entities.get("content_type", "generic"),
                 must_be_artifact=False,
             )
+        elif not str(getattr(evidence_state, "target", "") or "").strip():
+            # An evidence state built elsewhere with no target cannot validate
+            # relevance (an empty target makes every source "relevant"), so fill
+            # it from the same authoritative subject the rest of the run uses.
+            evidence_state.target = _evidence_target(task, question)
         # Store on task for answer generator
         task.evidence_state = evidence_state
         
@@ -233,6 +272,21 @@ class ReasoningEngine:
             mode is ResponseMode.FILE_LOOKUP and signals.file_intent and signals.file_intent.wants_read
         )) and mode is not ResponseMode.DIRECT_ANSWER:
             answer = self._answers.grounded(question, evidence, mode=mode, history=history, task=task)
+            # Verify the grounded answer against the evidence. The model may have
+            # hallucinated a claim that contradicts the retrieved evidence (e.g.
+            # asserting Cleveland won when the evidence says Golden State). If the
+            # answer conflicts with the evidence, fall back to the deterministic
+            # evidence-based answer rather than presenting a hallucination.
+            if self._answer_contradicts_evidence(answer, evidence, task):
+                run.notes.append("model answer contradicted evidence; using deterministic fallback")
+                answer = Answer(
+                    text=self._answers._fallback_from_evidence(question, evidence, mode),
+                    mode=mode,
+                    provenance=answer.provenance,
+                    confidence_level=ConfidenceLevel.HIGH if answer.provenance else ConfidenceLevel.LOW,
+                    used_model=False,
+                    citations=answer.citations,
+                )
         elif any(source in decision.sources for source in (
             SourceType.FILES, SourceType.SYSTEM, SourceType.MEMORY, SourceType.CONVERSATION,
         )):
@@ -499,6 +553,66 @@ class ReasoningEngine:
             return f"{period} {core}"
         return core
 
+    def _admit_source(
+        self,
+        page: Mapping[str, Any],
+        search_item: Mapping[str, Any],
+        *,
+        target: str,
+        task: Task | None,
+    ) -> bool:
+        """True when a fetched page is usable evidence for ``target``.
+
+        A search that technically succeeded does not make its results evidence.
+        The page must mention the requested subject and pass the existing
+        task-aware content validation; otherwise it is dropped rather than counted.
+        This is the enforcement that stops an unrelated result from verifying a
+        factual question.
+        """
+
+        content = "\n\n".join(
+            part
+            for part in (
+                str(search_item.get("snippet") or "").strip(),
+                str(page.get("text") or "").strip(),
+            )
+            if part
+        )
+        if not content.strip():
+            return False
+        terms = [term for term in _target_terms(target) if len(term) >= 3]
+        title = str(search_item.get("title") or page.get("title") or "")
+        haystack = f"{title}\n{content}".casefold()
+        # A target that names the subject must actually appear in the source.
+        if terms and not any(term in haystack for term in terms):
+            return False
+        try:
+            validation = validate_content(
+                RetrievalTask(
+                    goal="find_information",
+                    target=target,
+                    content_type=self._content_type_for(task),
+                    must_be_artifact=False,
+                ),
+                content=content,
+                detected_type=detect_source_type(
+                    str(page.get("url") or ""), title, str(page.get("text") or "")
+                ),
+                title=title,
+                url=str(page.get("url") or ""),
+            )
+        except Exception:  # noqa: BLE001 - validation must never break a turn
+            logger.exception("Source validation failed")
+            return True
+        return bool(validation.ok)
+
+    @staticmethod
+    def _content_type_for(task: Task | None) -> str:
+        if task is None:
+            return "generic"
+        entities = getattr(task, "entities", None) or {}
+        return str(entities.get("content_type") or "generic")
+
     def _gather_web(self, question: str, evidence: EvidenceManager, *, task: Task | None = None, evidence_state: EvidenceState | None = None) -> int:
         # Honour the interpreter's planned web.search parameters (site, cleaned
         # query, sort) when present: they carry more information than the raw
@@ -535,16 +649,26 @@ class ReasoningEngine:
         search = self._execute("web.search", parameters)
         if search is None:
             return 0
-        gained = evidence.add_web_results(search)
-        for item in search.get("results", [])[:self._web_max_pages]:
+        # Enforce relevance before ingesting. A successful search is not evidence:
+        # a page that does not match the request ("Weather today" for "who won the
+        # nba finals in 2015?") must not be counted, recorded, or grounded on. The
+        # previous code fed every result straight into the evidence manager, which
+        # is how an unrelated snippet came to support a confident factual answer.
+        target = _evidence_target(task, question) if task is not None else question
+        gained = 0
+        for item in search.get("results", [])[: self._web_max_pages]:
             if not isinstance(item, Mapping) or not item.get("url"):
                 continue
             thumbnail_url = str(item.get("thumbnail_url") or "").strip()
             page = self._execute("web.fetch", {"url": str(item["url"])})
-            if page is not None:
-                gained += evidence.add_web_page(page, thumbnail_url=thumbnail_url)
-                # Also add to evidence_state for synthesized answer
-                if evidence_state is not None:
+            if page is None:
+                continue
+            if not self._admit_source(page, item, target=target, task=task):
+                continue
+            gained += evidence.add_web_results({"results": [item]})
+            gained += evidence.add_web_page(page, thumbnail_url=thumbnail_url)
+            # Also add to evidence_state for synthesized answer
+            if evidence_state is not None:
                     source_type = detect_source_type(page.get("url", ""), page.get("title", ""), page.get("text", ""))
                     search_title = str(item.get("title") or "").strip()
                     search_snippet = str(item.get("snippet") or "").strip()
@@ -879,14 +1003,11 @@ class ReasoningEngine:
             # Score relevance against task
             source.relevance_score = self._calculate_relevance(source, evidence_state)
             
-            # Add to evidence state
-            evidence_state.add_source(source)
-            
-            # Also add to evidence manager for answer generation
-            evidence.add_web_page(page, thumbnail_url=thumbnail_url)
-            gained += 1
-            
-            # Task-aware validation
+            # Task-aware validation. This must be *enforced*, not merely logged:
+            # a page whose content does not match the request is not evidence, and
+            # counting it as such is how an unrelated search snippet became the
+            # basis of a confident factual answer. Validation runs before the
+            # source is accepted so a rejected page cannot be grounded on.
             validation = validate_content(
                 RetrievalTask(
                     goal=evidence_state.goal,
@@ -899,10 +1020,20 @@ class ReasoningEngine:
                 title=source.title,
                 url=source.url,
             )
-            
             if not validation.ok:
                 evidence_state.last_rejection_reason = validation.reason
                 logging.debug(f"Source {source.url} rejected: {validation.reason}")
+                # A rejected source is not usable evidence: it is neither recorded
+                # nor counted, so it cannot satisfy the answerability gate or be
+                # cited.
+                continue
+
+            # Add to evidence state
+            evidence_state.add_source(source)
+
+            # Also add to evidence manager for answer generation
+            evidence.add_web_page(page, thumbnail_url=thumbnail_url)
+            gained += 1
         
         return gained
 
@@ -1024,6 +1155,158 @@ class ReasoningEngine:
             logger.exception("Reasoning tool %s failed", name)
             run.notes.append(name + ": tool failed")
             return None
+
+    def _answer_contradicts_evidence(self, answer: Answer, evidence: EvidenceManager, task: Any) -> bool:
+        """Check if the model's answer contradicts the retrieved evidence.
+
+        For event-result questions (who won, what was the score), extract the
+        claimed winner from the answer and check against the evidence. If the
+        answer claims the opposite of what the evidence states, return True.
+
+        This is a deterministic check to catch model hallucinations that
+        contradict the retrieved evidence.
+        """
+        if not answer.text or not answer.text.strip():
+            return False
+        
+        # Only verify for web research answers where we have evidence
+        if not evidence.has(SourceType.WEB):
+            return False
+        
+        # Get the target entity from the task/evidence state
+        evidence_state = getattr(task, "evidence_state", None)
+        target = getattr(evidence_state, "target", "") if evidence_state else ""
+        if not target:
+            return False
+        
+        answer_lower = answer.text.casefold()
+        target_lower = target.casefold()
+        
+        # Extract key entities from the target
+        target_terms = [t for t in target_lower.split() if len(t) >= 3]
+        
+        # Check if answer discusses the target
+        if not any(term in answer_lower for term in target_terms):
+            return False  # Answer doesn't address the target
+        
+        # Extract winner/loser from evidence with clear direction
+        evidence_text = evidence.render_for_prompt().casefold()
+        
+        # Pattern for multi-word entities (up to 6 words)
+        ENTITY = r'[a-z]+(?:\s+[a-z]+){0,6}'
+        
+        # Look for "X defeated Y" patterns - these have clear direction
+        defeated_matches = re.findall(rf'({ENTITY})\s+defeated\s+({ENTITY})', evidence_text)
+        if not defeated_matches:
+            # Also try "beat" patterns
+            defeated_matches = re.findall(rf'({ENTITY})\s+beat\s+({ENTITY})', evidence_text)
+        
+        # Also look for "X won against Y" or "X won Y-Z"
+        won_against_matches = re.findall(rf'({ENTITY})\s+won\s+(?:against\s+)?({ENTITY})', evidence_text)
+        
+        # Build evidence winner/loser sets
+        evidence_winners = set()
+        evidence_losers = set()
+        for winner, loser in defeated_matches:
+            winner_clean = winner.strip()
+            loser_clean = loser.strip()
+            # Filter out generic words
+            if len(winner_clean) >= 4 and winner_clean not in {'the', 'and', 'or', 'but', 'won', 'defeated', 'beat', 'champion', 'winner', 'game', 'games', 'point', 'points'}:
+                evidence_winners.add(winner_clean)
+            if len(loser_clean) >= 4 and loser_clean not in {'the', 'and', 'or', 'but', 'won', 'defeated', 'beat', 'champion', 'winner', 'game', 'games', 'point', 'points'}:
+                evidence_losers.add(loser_clean)
+        
+        for winner, loser in won_against_matches:
+            winner_clean = winner.strip()
+            loser_clean = loser.strip()
+            if len(winner_clean) >= 4 and winner_clean not in {'the', 'and', 'or', 'but', 'won', 'defeated', 'beat', 'champion', 'winner', 'game', 'games', 'point', 'points'}:
+                evidence_winners.add(winner_clean)
+            if len(loser_clean) >= 4 and loser_clean not in {'the', 'and', 'or', 'but', 'won', 'defeated', 'beat', 'champion', 'winner', 'game', 'games', 'point', 'points'}:
+                evidence_losers.add(loser_clean)
+        
+        # Also check for "champion X" patterns
+        champion_matches = re.findall(rf'champion\s+({ENTITY})', evidence_text)
+        for champ in champion_matches:
+            champ_clean = champ.strip()
+            if len(champ_clean) >= 4 and champ_clean not in {'the', 'and', 'or', 'but', 'won', 'defeated', 'beat', 'champion', 'winner', 'game', 'games', 'point', 'points'}:
+                evidence_winners.add(champ_clean)
+        
+        # Clean up - remove any winners that are also in losers (shouldn't happen but safety)
+        evidence_winners = evidence_winners - evidence_losers
+        
+        if not evidence_winners:
+            return False  # Could not extract clear winner from evidence
+        
+        # Check if answer claims a different winner
+        answer_winners = set()
+        answer_losers = set()
+        
+        # Check answer for "X defeated Y"
+        ans_defeated = re.findall(rf'({ENTITY})\s+defeated\s+({ENTITY})', answer_lower)
+        for winner, loser in ans_defeated:
+            winner_clean = winner.strip()
+            loser_clean = loser.strip()
+            if len(winner_clean) >= 4 and winner_clean not in {'the', 'and', 'or', 'but', 'won', 'defeated', 'beat', 'champion', 'winner', 'game', 'games', 'point', 'points'}:
+                answer_winners.add(winner_clean)
+            if len(loser_clean) >= 4 and loser_clean not in {'the', 'and', 'or', 'but', 'won', 'defeated', 'beat', 'champion', 'winner', 'game', 'games', 'point', 'points'}:
+                answer_losers.add(loser_clean)
+        
+        # Check for "X beat Y"
+        ans_beat = re.findall(rf'({ENTITY})\s+beat\s+({ENTITY})', answer_lower)
+        for winner, loser in ans_beat:
+            winner_clean = winner.strip()
+            loser_clean = loser.strip()
+            if len(winner_clean) >= 4 and winner_clean not in {'the', 'and', 'or', 'but', 'won', 'defeated', 'beat', 'champion', 'winner', 'game', 'games', 'point', 'points'}:
+                answer_winners.add(winner_clean)
+            if len(loser_clean) >= 4 and loser_clean not in {'the', 'and', 'or', 'but', 'won', 'defeated', 'beat', 'champion', 'winner', 'game', 'games', 'point', 'points'}:
+                answer_losers.add(loser_clean)
+        
+        # Check for "X won" or "X won against Y"
+        ans_won = re.findall(rf'({ENTITY})\s+won(?:\s+against)?\s*({ENTITY})?', answer_lower)
+        for winner, loser in ans_won:
+            winner_clean = winner.strip()
+            if len(winner_clean) >= 4 and winner_clean not in {'the', 'and', 'or', 'but', 'won', 'defeated', 'beat', 'champion', 'winner', 'game', 'games', 'point', 'points'}:
+                answer_winners.add(winner_clean)
+            if loser and len(loser.strip()) >= 4:
+                answer_losers.add(loser.strip())
+        
+        # Check for "champion X" in answer
+        ans_champion = re.findall(rf'champion\s+({ENTITY})', answer_lower)
+        for champ in ans_champion:
+            champ_clean = champ.strip()
+            if len(champ_clean) >= 4 and champ_clean not in {'the', 'and', 'or', 'but', 'won', 'defeated', 'beat', 'champion', 'winner', 'game', 'games', 'point', 'points'}:
+                answer_winners.add(champ_clean)
+        
+        if not answer_winners:
+            return False  # Answer doesn't make a clear winner claim
+        
+        # Check for contradiction: answer claims a winner that evidence says is a loser
+        # or answer claims a winner not in evidence winners when evidence has clear winners
+        for aw in answer_winners:
+            # Normalize: remove common prefixes like "the "
+            aw_norm = aw.replace("the ", "").strip()
+            
+            # Check if this winner is actually a loser in evidence
+            for el in evidence_losers:
+                el_norm = el.replace("the ", "").strip()
+                if aw_norm == el_norm or aw_norm in el_norm or el_norm in aw_norm:
+                    logger.warning(f"Answer contradiction detected: answer claims '{aw}' won but evidence says '{el}' lost")
+                    return True
+            
+            # Check if answer winner matches evidence winner
+            found = False
+            for ew in evidence_winners:
+                ew_norm = ew.replace("the ", "").strip()
+                if aw_norm == ew_norm or aw_norm in ew_norm or ew_norm in aw_norm:
+                    found = True
+                    break
+            
+            if not found and evidence_winners:
+                # Answer claims a winner not supported by evidence
+                logger.warning(f"Answer contradiction detected: answer claims '{aw}' but evidence supports {evidence_winners}")
+                return True
+        
+        return False
 
     def _finish(self, answer: Answer, decision: ReasoningDecision, evidence: EvidenceManager,
                 run: _Run, task: Task) -> Answer:

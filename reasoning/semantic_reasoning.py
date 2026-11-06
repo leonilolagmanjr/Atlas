@@ -44,7 +44,7 @@ from reasoning.evidence_policy import (
     EvidenceDecision,
     EvidencePolicy,
 )
-from reasoning.semantic_request import SemanticRequest
+from reasoning.semantic_request import EVIDENCE_REQUIRED, SemanticRequest
 from reasoning.semantic_understanding import SemanticUnderstanding
 
 logger = logging.getLogger(__name__)
@@ -165,7 +165,9 @@ class SemanticReasoning:
             ).resolved_period
         except Exception:  # noqa: BLE001 - resolution is best-effort, never fatal
             logger.exception("Temporal resolution failed during semantic reasoning")
-        evidence = self._evidence.decide(reading, question=text, temporal_period=temporal_period)
+        evidence = self._evidence.decide(
+            reading, question=text, temporal_period=temporal_period, task=task
+        )
         capabilities = self._capabilities.plan(reading, evidence, task=task)
 
         # Reconcile: the evidence decision is authoritative, so the reading and
@@ -204,15 +206,23 @@ class SemanticReasoning:
 
         reading = decision.reading
         task.semantic_reading = reading.to_dict()
-        task.evidence_requirement = reading.evidence_requirement
+        # The *policy decision* is authoritative, not the reading's pre-policy
+        # value. The evidence policy is what applies the action/definition/local
+        # exemptions, so writing the reading's own value here let a different
+        # answer reach the router and the reasoning engine than the one the policy
+        # had just decided - the pre-policy "current knowledge" reading was enough
+        # to make "Open Notepad." search the web even after the policy exempted it.
+        task.evidence_requirement = decision.evidence.requirement
         task.comparative = reading.comparative
         task.criterion = reading.criterion
         task.criterion_proxy = reading.criterion_proxy
         task.semantic_capabilities = list(decision.capabilities.capabilities)
 
-        # Refresh the freshness flag so the router/reasoning engine consult one
-        # decision rather than re-deriving it from keyword lists.
-        if reading.freshness_requirement == "current":
+        # Refresh the freshness flag from the same authoritative decision: a
+        # request is "current-information required" only when the policy actually
+        # demands evidence, so an exempted action or curiosity turn is not routed
+        # into research.
+        if reading.freshness_requirement == "current" and decision.evidence.requirement == EVIDENCE_REQUIRED:
             task.current_information_required = True
         if reading.local:
             task.entities.setdefault("local_scope", True)

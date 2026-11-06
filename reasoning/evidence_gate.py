@@ -97,7 +97,9 @@ class EvidenceGate:
         """
 
         reading = _reconstruct_reading(task)
-        decision = self._policy.decide(reading, question=getattr(task, "goal", "") or "")
+        decision = self._policy.decide(
+            reading, question=getattr(task, "goal", "") or "", task=task
+        )
         usable = evidence_manager.usable_count() if hasattr(evidence_manager, "usable_count") else 0
         conflict = bool(getattr(task, "evidence_conflicting", False) or getattr(evidence_manager, "evidence_conflicting", False))
         retrieved_ok = bool(getattr(task, "retrieval_failed", False) is False)

@@ -41,7 +41,7 @@ _VOID_TAGS = frozenset({
 
 # Class/id/role substrings that mark a region as chrome rather than content.
 _BOILERPLATE_HINTS = (
-    'nav', 'menu', 'sidebar', 'side-bar', 'footer', 'header',
+    'sidebar', 'side-bar',
     'masthead', 'breadcrumb', 'cookie', 'consent', 'banner',
     'advert', 'ads-', '-ads', 'promo', 'sponsor', 'social',
     'share', 'comment', 'related', 'recommend', 'toolbar',
@@ -163,4 +163,6 @@ def _is_boilerplate(tag: str, attributes: dict[str, str]) -> bool:
     if not haystack.strip():
         return False
     tokens = set(_TOKEN_RE.split(haystack))
-    return any(hint in tokens or hint in haystack for hint in _BOILERPLATE_HINTS)
+    # Only match whole tokens, not substrings. Substring matching causes
+    # false positives like "header" matching "vector-feature-language-in-header-enabled".
+    return any(hint in tokens for hint in _BOILERPLATE_HINTS)

@@ -246,8 +246,16 @@ class CapabilityPlanner:
                 )
             return requirements
 
-        # A current-information question: retrieve before answering.
-        if reading.freshness_requirement == FRESHNESS_CURRENT or decision.requirement == EVIDENCE_REQUIRED:
+        # A current-information question: retrieve before answering. An *action*
+        # request is exempt: "current" describes when the action happens, not a
+        # fact to look up, so a temporal relation must not make a local action
+        # research the web. The evidence policy reaches the same conclusion (an
+        # action is not a factual question); this branch honours it rather than
+        # re-deriving "current" from freshness alone.
+        if (
+            reading.operation not in {OP_ACT, OP_CREATE}
+            and (reading.freshness_requirement == FRESHNESS_CURRENT or decision.requirement == EVIDENCE_REQUIRED)
+        ):
             capability = self._best_available(_WEB_SEARCH_CANDIDATES)
             if capability:
                 requirements.append(
@@ -265,6 +273,18 @@ class CapabilityPlanner:
         if reading.operation == OP_ACT or reading.operation == OP_CREATE:
             if decision.requirement == EVIDENCE_REQUIRED and task is not None:
                 planned = {action.capability for action in task.actions}
+                # A *pure local* action (open an application, write text to one)
+                # needs no external facts: the user asked Atlas to do something on
+                # this machine, not to look anything up. Adding a web capability
+                # here made "Open Notepad." fire a spurious public search (and an
+                # action that should be immediate became a hybrid). External facts
+                # are added only when the plan also carries a research/intent
+                # capability that genuinely needs them.
+                local_only = bool(planned) and not (
+                    planned & (set(_WEB_SEARCH_CANDIDATES) | set(_RESEARCH_CANDIDATES))
+                )
+                if local_only:
+                    return requirements
                 if not (planned & set(_WEB_SEARCH_CANDIDATES) | set(_RESEARCH_CANDIDATES)):
                     capability = self._best_available(_WEB_SEARCH_CANDIDATES)
                     if capability:

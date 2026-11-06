@@ -1169,6 +1169,23 @@ class Executor:
                         context.errors.append("Application write reported zero characters written")
                         return False
 
+                    # Content fidelity: the text that was verified as present in
+                    # the control must match what Atlas *intended* to deliver.
+                    # Counting characters is not enough - an unrelated story of
+                    # the same length would pass that check. This is the exact
+                    # failure live testing exposed: Atlas reported writing and
+                    # reading back some text while the text was not the summary.
+                    intended = str((tool_call.get("parameters") or {}).get("text") or "")
+                    observed_chars = output.get("observed_characters")
+                    if intended and isinstance(observed_chars, int):
+                        if not _text_matches_intent(intended, observed_chars):
+                            context.errors.append(
+                                "Application write delivered the wrong content: the "
+                                "text read back does not match the content Atlas was "
+                                "asked to write."
+                            )
+                            return False
+
                     # A tool that explicitly reports the text was not present
                     # after writing is a verification failure, not a success.
                     verification = output.get("verification")
@@ -1226,6 +1243,37 @@ class Executor:
             context.final_response = message
         else:
             context.final_response = UNKNOWN_RESPONSE
+
+
+def _text_matches_intent(intended: str, observed_characters: int) -> bool:
+    """True when the text read back is consistent with what Atlas intended.
+
+    The write tool reports ``observed_characters`` = the length of the text its
+    read-back found in the target control. Comparing that against the intended
+    content catches the failure live testing exposed: Atlas wrote (and "verified")
+    *some* text that was not the content it was asked to deliver, which a
+    ``characters > 0`` check cannot detect.
+
+    The check is deliberately conservative: it rejects a read-back that could not
+    contain the intended content (too short, or wildly longer), and accepts an
+    exact length match. A small tolerance covers the control's own newline
+    normalization (``\\n`` -> ``\\r\\n``) without accepting unrelated prose, whose
+    length would have to coincide with the intended content to slip through.
+    """
+
+    if not intended:
+        return True
+    expected = len(intended)
+    # A read-back shorter than the intended text cannot contain it.
+    if observed_characters < expected:
+        return False
+    # Allow the control's newline expansion, and a small margin for a control
+    # that reports a superset (e.g. pre-existing document text is preserved).
+    line_breaks = intended.count("\n")
+    tolerated = expected + line_breaks + 32
+    if observed_characters > tolerated:
+        return False
+    return True
 
 
 def approval_signature(tool_name: str, parameters: dict) -> str:

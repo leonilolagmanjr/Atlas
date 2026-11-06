@@ -333,6 +333,35 @@ class IntentEngine:
 
     # -- pass 1: understand ------------------------------------------------------
 
+    @staticmethod
+    def _reference_overrides_actions(context: ResolvedContext, actions: list[TaskAction]) -> bool:
+        """True when a resolved prior-output reference must replace ``actions``.
+
+        Only a *generative substitute* is replaced: an interpreter plan whose
+        only purpose is to produce new content (``content.generate`` without an
+        ``input_content``) either directly or as the first step of a
+        generate-then-write chain. An action the user explicitly asked for that
+        already operates on the reference (a step carrying ``$previous_output``),
+        or a plan with no generation step, is left alone so every other workflow
+        keeps its existing behavior.
+        """
+
+        if context.target != "previous_output" or context.unresolved:
+            return False
+        if not actions:
+            return False
+        generative = [a for a in actions if a.capability == "content.generate"]
+        if not generative:
+            return False
+        # A generation step that already receives the previous output is the
+        # correct reading and must be preserved.
+        if all(
+            str((a.parameters or {}).get("input_content") or "").strip() == "$previous_output"
+            for a in generative
+        ):
+            return False
+        return True
+
     def _read(self, task: Task, *, prior_task: Task | None, history: str) -> IntentReading:
         text = (task.original_prompt or "").strip()
         lowered = text.casefold()
@@ -342,10 +371,22 @@ class IntentEngine:
         reading.notes = reading.interpretation_notes  # alias
 
         actions = list(task.actions)
-        if not actions and reading.context is not None:
-            actions = self._referenced_actions(
-                task, reading.context, prior_task=prior_task
-            )
+        context = reading.context
+        # A resolved reference to prior output is *authoritative* over an
+        # interpreter plan that would regenerate the content from scratch. This is
+        # the defect live testing exposed: "put that summary in notepad" was read
+        # by the interpreter as a fresh "summarize something" request (it built
+        # content.generate with no input_content), and because those actions were
+        # non-empty the reference branch was skipped - so the model generated an
+        # unrelated story and wrote *that* to Notepad. The user asked to transfer
+        # content that already exists, not to invent new content.
+        if context is not None and self._reference_overrides_actions(context, actions):
+            referenced = self._referenced_actions(task, context, prior_task=prior_task)
+            if referenced:
+                actions = referenced
+                task.actions = referenced
+        if not actions and context is not None:
+            actions = self._referenced_actions(task, context, prior_task=prior_task)
             if actions:
                 task.actions = actions
         entity_application = _entity_application(task)
