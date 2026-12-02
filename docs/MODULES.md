@@ -11,7 +11,7 @@ repository root.
 | `atlas.py`, `cli.py` | Startup, indexing init, chat loop, session and approval commands |
 | `brain.py` | Request lifecycle, interpretation/validation, reasoning integration, action delegation, cancellation + live-event hooks |
 | `api.py` | Local FastAPI adapter: task, conversation, memory, streaming (SSE), cancellation endpoints |
-| `executor.py` | Sequential execution, output publication, observations, per-step cancellation, bounded recovery, and honest completion verification (filesystem effects confirmed on disk; timed-out steps marked uncertain) |
+| `executor.py` | Sequential execution, output publication, observations, per-step cancellation, bounded recovery, honest completion verification (filesystem effects confirmed on disk; timed-out steps marked uncertain), and read-back-before-retry for uncertain `applications.write_text` |
 | `tools/router.py` | Permission-gated dispatch with a bounded per-tool timeout (`TOOL_TIMEOUT_SECONDS` / `TOOL_TIMEOUT_OVERRIDES`); a timed-out synchronous tool keeps running in the background and yields a distinguishable `timeout` result; a capability still running is tracked so a concurrent second call is refused (`busy`) and background workers are capped (`MAX_BACKGROUND_TOOL_WORKERS`) |
 | `reasoning/recovery.py` | Bounded, argument-only recovery; refuses to repeat an action that is `uncertain` and not `retry_safe` |
 | `planner.py`, `reasoning/interpreter.py` | `Planner.create_plan` informational fallback (`intent="UNKNOWN"`); `reasoning/interpreter.py` live `classify_category`, which now takes the Task-IR `Task` directly (legacy `SemanticInterpreter` and `StructuredIntent` removed) |
@@ -42,8 +42,9 @@ repository root.
 | `reasoning/intent_engine.py`, `reasoning/reference_resolver.py`, `reasoning/correction_memory.py`, `reasoning/temporal_resolution.py` | Intent Engine 2.0, reference resolution, interpretation lessons, temporal/freshness |
 | `reasoning/reasoning_engine.py`, `reasoning/capability_planner.py` | Source orchestration, answer/delegation, capability-aware planning |
 | `reasoning/query_router.py`, `reasoning/source_selector.py` | Routing signals, ordered source plans |
+| `reasoning/claim_verification.py` | Deterministic claim-support check: proper-noun claims in an answer vs. retrieved evidence |
 | `reasoning/evidence_manager.py`, `reasoning/evidence_gate.py`, `reasoning/evidence_policy.py`, `evidence_models.py` | Evidence collection, sufficiency, gating policy, evidence models |
-| `reasoning/answer_generator.py`, `reasoning/synthesis.py`, `reasoning/self_introspection.py`, `reasoning/diagnostics.py` | Answer modes, synthesis, self-description, pipeline trace |
+| `reasoning/answer_generator.py`, `reasoning/synthesis.py`, `reasoning/self_introspection.py`, `reasoning/diagnostics.py` | Answer modes, synthesis, self-description, pipeline trace; appends a language-preservation directive to every answer prompt |
 | `reasoning/task_validator.py`, `reasoning/task_planner.py` | Validation and dependency-ordered planning |
 | `reasoning/verifier.py`, `reasoning/recovery.py` | Verification and bounded recovery |
 | `reasoning/prompts.py`, `reasoning/json_llm.py` | Prompt templates and structured model-output handling |

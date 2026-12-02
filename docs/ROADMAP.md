@@ -38,7 +38,7 @@ promises or evidence of implemented capability.
 ## Resolved (2026-12-02)
 
 The 3 pre-existing reasoning failures at `91eb42b` are fixed, and the legacy `StructuredIntent`
-planning/interpretation path is retired; `unittest discover -s tests` is now 1082 ran / 0 failed /
+planning/interpretation path is retired; `unittest discover -s tests` is now 1093 ran / 0 failed /
 4 skipped (1 symlink privilege + 3 live tests gated off). See [CHANGELOG.md](CHANGELOG.md):
 
 1. `test_no_capability_is_selected_from_a_keyword_alone` — a topic-internal search verb
@@ -53,15 +53,18 @@ planning/interpretation path is retired; `unittest discover -s tests` is now 108
 
 ## Recommended next engineering step
 
-Phases 6–8 are complete: filesystem effects are verified on disk,
-`applications.write_text` is `unverified` without a read-back, tool calls are
-bounded by `TOOL_TIMEOUT_SECONDS`, an uncertain non-idempotent action is never
-repeated, background workers are capped and overlapping same-capability calls are
-refused, and the filesystem/Ollama/web integrations are verified live. Remaining
-reliability work is documented rather than built: a per-tool *interruption* (a
-timed-out synchronous tool keeps running in the background), a
-read-back-before-retry guard for `applications.write_text`, and live GUI
-launch/text-entry verification (manual-only here to avoid disturbing the desktop).
+Phases 6–10 are complete: filesystem effects are verified on disk,
+`applications.write_text` is `unverified` without a read-back and is read back
+before any retry, tool calls are bounded by `TOOL_TIMEOUT_SECONDS`, an uncertain
+non-idempotent action is never repeated, background workers are capped and
+overlapping same-capability calls are refused, answers preserve the user's
+language and get a deterministic claim-support note, and the
+filesystem/Ollama/web integrations are verified live. Remaining reliability work
+is documented rather than built: semantic relevance scoring and multi-part query
+decomposition, the Conversation/Research duplicate-output ownership fix, a per-tool
+*interruption* (a timed-out synchronous tool keeps running in the background), and
+live GUI launch/text-entry verification (manual-only here to avoid disturbing the
+desktop).
 The legacy `StructuredIntent` path is fully retired
 (2026-12-02): the `SemanticInterpreter` class, `Planner.create_plan(structured=...)`,
 `brain._structured_view`, the `StructuredIntent` model, and

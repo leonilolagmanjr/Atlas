@@ -56,7 +56,13 @@ confirm only when read back. Recovery is argument-bounded (never identical
 arguments, plan-wide cap) and stops on permanent failures (missing app, denied
 permission). An uncertain non-idempotent action (`ToolMetadata.retry_safe=False`,
 e.g. a timed-out or unread write) is never repeated: the step stays failed and the
-outcome is reported as unknown. Each tool call is bounded by
+outcome is reported as unknown. Before repeating an uncertain
+`applications.write_text`, the Executor reads the target control back: present →
+the step is confirmed complete and not retried; absent → a bounded retry is safe;
+unknown → the retry is refused. Answer generation appends a language-preservation
+directive so the reply mirrors the user's language. Web-research answers get a
+deterministic claim-support note when they contain proper-noun specifics absent
+from the retrieved evidence. Each tool call is bounded by
 `TOOL_TIMEOUT_SECONDS` (per-capability overrides); a timed-out synchronous tool
 keeps running in the background and its result is discarded, so it is never
 silently turned into a success or a duplicate. A capability still running in the

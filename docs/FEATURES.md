@@ -41,6 +41,8 @@ Classifications used here:
 | Task-aware web retrieval (source ranking, content-type detection, validation, reformulation) | Implemented and verified |
 | Readable main-content extraction (boilerplate/media removal) | Implemented and verified |
 | Content formatting pipeline (normalize -> detect -> reconstruct -> render -> verify -> repair) | Implemented and verified |
+| Answer language preservation (reply mirrors the user's language; source text cannot flip it) | Implemented and verified |
+| Claim-level support check (proper-noun claims absent from evidence trigger a qualification note; deterministic, no extra model call) | Implemented and verified |
 
 ## Tools and execution
 
@@ -54,6 +56,7 @@ Classifications used here:
 | Dependency-ordered plans, named output references, approval pause/resume, bounded recovery | Implemented and verified |
 | Bounded per-tool execution timeout (`TOOL_TIMEOUT_SECONDS`, per-capability overrides); timed-out synchronous tools keep running in the background (not stopped) | Implemented and verified |
 | Idempotency-safe recovery (`ToolMetadata.retry_safe`): an uncertain non-idempotent action (timed-out/unobservable write, launch) is never blindly repeated | Implemented and verified |
+| Read-back-before-retry for `applications.write_text`: confirm the text is already present (no retry) or absent (safe retry); refuse when read-back is unavailable | Implemented and verified |
 | Verification (verified / unverified / failed) and bounded recovery; filesystem effects confirmed by an independent on-disk check, application/UI effects only when read back | Implemented but partially verified |
 | `filesystem.delete` | Removed (deliberately absent; a delete request is reported as a limitation) |
 

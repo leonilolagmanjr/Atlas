@@ -3,6 +3,76 @@
 Record of meaningful completed changes. Newest first. Each entry: date, summary, affected
 components, user-visible impact, and verification performed. Proposed work is not recorded here.
 
+## 2026-12-02 — Phase 10: claim-level answer verification
+
+**Summary.** Added a deterministic, no-extra-model-call claim-support pass over
+finished web-research answers. No new pipeline.
+
+**Root causes.**
+- **Search relevance (A):** relevance gating already exists — `_admit_source`
+  requires the request's target term in the title/snippet/content and runs the
+  existing content validation, and `_calculate_relevance` scores title/URL/content
+  term overlap. Residual weakness is the *target extraction* and purely lexical
+  matching (no semantic relevance); left unchanged to avoid regressions.
+- **Claim verification (B):** only event-result contradictions were checked
+  deterministically (`_answer_contradicts_evidence`); general proper-noun claims
+  (names, attributions) were not verified, so unsupported specifics could pass.
+
+**Implemented.**
+- `reasoning/claim_verification.py`: `assess_claim_support(answer, evidence)`
+  extracts proper-noun claims and reports which do not appear in the evidence.
+- `ReasoningEngine._finish`: for `WEB_RESEARCH` answers with web evidence, records
+  `answer.metadata["claim_support"]` and appends a short qualification note when
+  unsupported proper-noun claims exist and the answer does not already hedge.
+  Gated by `config.CLAIM_VERIFICATION_ENABLED` (default True). Deterministic; no
+  second model call, no circular self-validation.
+
+**Not changed (documented).** Semantic relevance scoring, multi-part query
+decomposition, and duplicate Conversation/Research output remain open.
+
+**Verification.** `unittest discover -s tests`: 1093 ran, 0 failed, 4 skipped
+(1 symlink privilege + 3 gated live). Frontend unchanged.
+
+## 2026-12-02 — Phase 9: response reliability & Phase 8 follow-through
+
+**Summary.** Two contained reliability corrections plus a root-cause audit of the
+manual-testing failures. No new execution architecture.
+
+**Fixed.**
+- **Language preservation (issue D).** `AnswerGenerator` now appends a
+  language-preservation directive to every answer prompt (blocking and streaming),
+  so an English question is answered in English and quoted source text cannot flip
+  the reply language.
+- **`applications.write_text` read-back-before-retry (Phase 8 carryover A).** When
+  an uncertain, non-idempotent write is about to be retried, the Executor first
+  reads the target control back: if the intended text is already present the step
+  is marked `COMPLETED` (`verified_by_readback`) and not retried; if it is
+  confirmed absent the step becomes a confirmed failure and a bounded retry is
+  allowed; if read-back is unavailable/unknown the retry is refused and the outcome
+  stays honestly uncertain. No exactly-once claim.
+
+**Root-caused, not changed (documented, would be speculative/broad).**
+- **Factual accuracy (A):** answer generation can present model background
+  knowledge as fact; the evidence gate validates *sufficiency*, not individual
+  claims. Claim-level extraction/contradiction detection is a larger change.
+- **Temporal (B):** the resolver already resolves "most recent" to the current year
+  (2026) and the answer prompt already states the current date and that an event
+  dated this year or earlier has occurred. The reported default to 2022 is
+  downstream (query generation / stale evidence / model memory), not the resolver.
+- **Research quality (C):** query generation loosely matches keywords and there is
+  no relevance filter; irrelevant results (e.g. dictionary/GeoGuessr pages) can
+  reach the answer. Improving query/entity understanding and result filtering is a
+  separate, larger effort.
+- **Duplicate output (E):** the same answer under Conversation and Research is an
+  orchestration/frontend ownership issue; not conclusively isolated here.
+
+**Phase 8 carryover B/C.** Background workers remain capped and overlapping
+same-capability calls refused; no safe interruption exists (documented). Live GUI
+launch/text-entry remains manual-only (not run, to avoid disturbing the desktop).
+
+**Verification.** `unittest discover -s tests`: 1088 ran, 0 failed, 4 skipped
+(1 symlink privilege + 3 gated live). Frontend unchanged.
+
 ## 2026-12-02 — Phase 8: live integration & background-operation safety
 
 **Summary.** Validated the existing integrations against real local services and

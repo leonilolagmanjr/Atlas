@@ -182,6 +182,32 @@ class Executor:
                 if cancel is not None and cancel():
                     self._cancel_execution(plan, context, step)
                     break
+                # An uncertain, non-idempotent action (e.g. a timed-out write_text)
+                # must not be repeated while the original may still have succeeded.
+                # If the effect can be read back, decide from that evidence instead.
+                if step.metadata.get("uncertain") and not step.metadata.get("retry_safe", True):
+                    guard = self._read_back_before_retry(context, step)
+                    if guard == "present":
+                        step.status = StepStatus.COMPLETED
+                        step.metadata["verified_by_readback"] = True
+                        step.metadata.pop("uncertain", None)
+                        logger.info(
+                            "Step %s write confirmed present by read-back; not retried",
+                            step.id,
+                        )
+                        continue
+                    if guard != "absent":
+                        # Unknown/unavailable read-back: refuse the retry and keep
+                        # the outcome honestly uncertain.
+                        logger.info(
+                            "Refusing uncertain retry of step %s (read-back %s)",
+                            step.id,
+                            guard,
+                        )
+                        continue
+                    # Read-back confirmed the text is absent: this is now a
+                    # confirmed failure, so a bounded retry is safe.
+                    step.metadata.pop("uncertain", None)
                 if self._recovery.attempt_recovery(context, step):
                     recovery_budget -= 1
                     self._execute_step(context, step)
@@ -739,6 +765,48 @@ class Executor:
         if context.working_state is not None:
             context.working_state.verification_status[tool_name] = outcome.status
         return outcome
+
+    @staticmethod
+    def _normalize_text(value: str) -> str:
+        return (value or "").replace("\r\n", "\n").replace("\r", "\n")
+
+    def _write_text_present(self, observed: str, intended: str) -> bool:
+        """Whether ``intended`` already appears in the observed control text."""
+
+        intended = self._normalize_text(intended).strip()
+        if not intended:
+            return False
+        return intended in self._normalize_text(observed)
+
+    def _read_back_before_retry(self, context: ExecutionContext, step: ExecutionStep) -> str:
+        """Read back an uncertain write to decide whether a retry is safe.
+
+        Returns ``"present"`` (the text is already there - do not retry),
+        ``"absent"`` (confirmed not there - a retry is safe), or ``"unknown"``
+        (no reliable read-back - do not retry). Only ``applications.write_text``
+        is inspected; anything else is ``"unknown"``.
+        """
+
+        if str(step.metadata.get("tool", "")) != "applications.write_text":
+            return "unknown"
+        if self._observer is None:
+            return "unknown"
+        parameters = step.metadata.get("parameters") or {}
+        application = str(parameters.get("application") or "").strip()
+        intended = parameters.get("text")
+        if not application or intended is None:
+            return "unknown"
+        try:
+            observation = self._observer.observe_application(application, wait_seconds=1.0)
+        except Exception as exc:  # noqa: BLE001 - read-back is best-effort
+            logger.info("Read-back before retry failed for %s: %r", step.id, exc)
+            return "unknown"
+        if not isinstance(observation, dict):
+            return "unknown"
+        observed = observation.get("text")
+        if observed is None:
+            return "unknown"
+        return "present" if self._write_text_present(str(observed), str(intended)) else "absent"
 
     def _observe_after_action(
         self,

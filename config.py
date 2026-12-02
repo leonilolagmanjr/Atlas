@@ -168,6 +168,10 @@ TOOL_TIMEOUT_OVERRIDES: dict[str, float] = {}
 # timeout. Prevents unbounded thread accumulation and overlapping invocations of
 # the same capability. When exceeded, new calls are refused (not queued).
 MAX_BACKGROUND_TOOL_WORKERS: int = 8
+# Append a qualification note when a web-research answer contains specific
+# proper-noun claims that do not appear in the retrieved evidence. Deterministic,
+# no extra model call.
+CLAIM_VERIFICATION_ENABLED: bool = True
 # Emit a structured per-stage diagnostic trace for every request.
 DEBUG_PIPELINE: bool = False
 # Keys redacted from diagnostic traces before they are logged.

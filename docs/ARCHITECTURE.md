@@ -81,6 +81,15 @@ Cancellation is cooperative (checked before each step and each recovery attempt)
 and does not interrupt a tool already inside a blocking call. See
 [SYSTEM_FLOW.md](SYSTEM_FLOW.md) and [FEATURES.md](FEATURES.md) limitations.
 
+## Evidence quality
+
+Web-research answers pass a deterministic claim-support check
+(`reasoning/claim_verification.py`): proper-noun claims in the answer that do not
+appear in the retrieved evidence trigger a qualification note. This is not a second
+model call and does not prove every claim; it targets fabricated specifics. Search
+relevance is gated by `ReasoningEngine._admit_source` (the request's target term
+must appear and content validation must pass) and scored by `_calculate_relevance`.
+
 ## Known architectural debt
 
 Verified by audit (see [CHANGELOG.md](CHANGELOG.md)):

@@ -19,7 +19,7 @@ $env:ATLAS_EVAL_LIVE='1'   # add live local-model/network cases
 
 ## Current status (this revision)
 
-- `unittest discover -s tests`: **1082 ran, 0 failed, 4 skipped.**
+- `unittest discover -s tests`: **1093 ran, 0 failed, 4 skipped.**
 - Live integration (real services), excluded from the default run and enabled with
   `ATLAS_LIVE_INTEGRATION=1`: `tests/test_live_integration.py` (Ollama `qwen2.5:7b`
   inference, live `web.search`, live `web.fetch`) — **3 ran, 0 failed** on this
@@ -59,6 +59,11 @@ no-read-back case) and `tests/test_computer_tools.py`
 Bounded execution and retry safety are covered by `tests/test_tool_timeouts.py`
 (per-tool timeout, per-capability override, timeout propagation through the Executor,
 timeout-then-cancellation, and refusal to repeat an uncertain non-idempotent write).
+Phase 9 adds `tests/test_write_text_readback.py` (read-back-before-retry: present →
+no retry, absent → safe retry, unknown/error → refuse) and
+`tests/test_answer_language.py` (answer prompts preserve the user's language).
+Phase 10 adds `tests/test_claim_verification.py` (deterministic proper-noun
+claim-support: supported, unsupported, mixed, stopword-ignored, empty).
 
 ## Manual smoke
 

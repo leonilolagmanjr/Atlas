@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from config import (
+    CLAIM_VERIFICATION_ENABLED,
     COMPUTER_ROOT, ENABLE_GENERAL_QUESTION_FALLBACK, FILESYSTEM_CONTENT_MAX_BYTES, FILESYSTEM_CONTENT_MAX_FILES,
     MAX_REASONING_ITERATIONS, MAX_REASONING_SOURCES, MAX_REASONING_TOOL_CALLS,
     REASONING_TIMEOUT_SECONDS, WEB_RESEARCH_MAX_PAGES, WEB_RESEARCH_MAX_RESULTS,
@@ -16,6 +17,7 @@ from config import (
 from knowledge_search import retrieve
 from models_task import Task, EvidenceState, EvidenceSource
 from reasoning.answer_generator import Answer, AnswerGenerator
+from reasoning.claim_verification import assess_claim_support
 from reasoning.evidence_gate import EvidenceGate
 from reasoning.evidence_manager import EvidenceManager
 from reasoning.query_router import QueryRouter, RoutingSignals
@@ -50,6 +52,13 @@ _READ_TOOLS = frozenset({
     "computer.windows", "computer.observe",
     "computer.vision_observe", "computer.find",
 })
+
+#: Phrases that already signal uncertainty, so a claim-support note is redundant.
+_HEDGE_RE = re.compile(
+    r"\b(may|might|could|unclear|uncertain|not sure|unverified|cannot|can't|"
+    r"unable|possibly|perhaps|some details|not be confirmed)\b",
+    re.IGNORECASE,
+)
 
 
 def _target_terms(target: str) -> list[str]:
@@ -1328,4 +1337,13 @@ class ReasoningEngine:
         })
         for step in run.trace.steps:
             logger.info("reasoning stage=%s iteration=%s detail=%s", step.stage.value, step.iteration, step.detail)
+        if CLAIM_VERIFICATION_ENABLED and answer.mode is ResponseMode.WEB_RESEARCH \
+                and evidence.has(SourceType.WEB) and (answer.text or "").strip():
+            assessment = assess_claim_support(answer.text, evidence.render_for_prompt())
+            answer.metadata["claim_support"] = assessment.to_dict()
+            if assessment.has_unsupported and not _HEDGE_RE.search(answer.text):
+                answer.text = answer.text.rstrip() + (
+                    "\n\nNote: some specific details above could not be confirmed "
+                    "from the retrieved sources."
+                )
         return answer
