@@ -4,7 +4,7 @@ Atlas is a local-first Python assistant with local Ollama generation, document r
 
 **Atlas is conversational.** You talk to it in plain language and it decides internally whether your message is ordinary conversation, retrieval, research, a task, a computer action, or a combination — using its existing reasoning, RAG, planning, tools, computer-use, verification, memory, and execution systems. You never have to think about `intent`, `task`, `planner`, `tool`, `RAG`, or `executor`; those remain internal implementation details.
 
-**Documentation authority:** This README is the current architecture, installation, configuration, testing, and roadmap reference. The other architecture/setup/status documents link here rather than maintaining competing descriptions. [SECURITY.md](SECURITY.md) retains detailed security policy and limitations. [CLEANUP_REPORT.md](CLEANUP_REPORT.md) records the last codebase cleanup pass (what was removed/consolidated/optimized), not current capability or test-status guarantees.
+**Documentation authority:** This README is the current architecture, installation, configuration, testing, and roadmap reference. The other architecture/setup/status documents link here rather than maintaining competing descriptions. Deeper, drill-down documents live under `docs/`: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (component boundaries and data flow), [docs/MODULES.md](docs/MODULES.md) (per-module responsibilities), [docs/FEATURES.md](docs/FEATURES.md) (capability inventory with verification status), [docs/ROADMAP.md](docs/ROADMAP.md) (prioritized future work), [docs/CHANGELOG.md](docs/CHANGELOG.md) (completed change history), and [docs/evidence_reliability_diagnosis.md](docs/evidence_reliability_diagnosis.md) (evidence-gating diagnosis). [SECURITY.md](SECURITY.md) retains detailed security policy and limitations. [CLEANUP_REPORT.md](CLEANUP_REPORT.md) records the last codebase cleanup pass (what was removed/consolidated/optimized), not current capability or test-status guarantees. [AGENTS.md](AGENTS.md) holds the standard instructions for coding agents working on Atlas.
 
 ## Contents
 
@@ -254,15 +254,16 @@ The engine is model-agnostic: it consumes the interpreter's Task IR and works wi
 | `memory/conversation_index.py` | Semantic conversation recall — a separate Chroma collection reusing the existing database and embedder, with a deterministic lexical fallback |
 | `memory/user_memory.py` | Long-term user memory: conservative extraction of durable statements, bounded retrieval, and full view/search/add/edit/delete/clear/disable control |
 | `memory/attachments.py` | Attachment input, read through the existing permission-gated file tools (no second PDF or text pipeline) |
-| `memory/memory_manager.py`, `memory/summarizer.py`, `memory/storage.py`, `memory/models.py` | Conversation storage, real summarization, and the first-class conversation/message models |
-| `models_task.py`, `models.py` | Task IR, execution contexts, plans, steps, lifecycle and result models |
+| `memory/memory_manager.py`, `memory/summarizer.py`, `memory/storage.py`, `memory/models.py`, `memory/session_manager.py`, `memory/context_builder.py` | Conversation storage, real summarization, session lifecycle, context building, and the first-class conversation/message models |
+| `models_task.py`, `models.py`, `reasoning/reasoning_models.py` | Task IR, execution contexts, plans, steps, lifecycle, reasoning and result models |
 | `reasoning/task_interpreter.py`, `reasoning/prompts.py`, `reasoning/json_llm.py` | Semantic interpretation and structured model output handling |
+| `reasoning/semantic_analysis.py`, `reasoning/semantic_request.py`, `reasoning/semantic_understanding.py`, `reasoning/semantic_reasoning.py`, `reasoning/semantic_query.py`, `reasoning/semantic_resolution.py` | Layered semantic reading: deterministic structural analysis, the `SemanticRequest` model, model-first understanding with structural fallback, the orchestrator the Brain calls, query building, and shared entity/destination/query resolution |
 | `reasoning/topic_extraction.py` | Semantic topic decomposition and query normalization: connector/framing-noun/content-noun separation, the structured `TopicReading`, and confident (never invented) typo correction |
-| `reasoning/intent_engine.py`, `reasoning/reference_resolver.py`, `reasoning/correction_memory.py` | Intent Engine 2.0: goal/outcome/capability understanding, conversation reference resolution, and structured interpretation lessons |
-| `reasoning/reasoning_engine.py` | Bounded source orchestration and answer/delegation decision |
+| `reasoning/intent_engine.py`, `reasoning/reference_resolver.py`, `reasoning/correction_memory.py`, `reasoning/temporal_resolution.py` | Intent Engine 2.0: goal/outcome/capability understanding, conversation reference resolution, structured interpretation lessons, and temporal/freshness resolution |
+| `reasoning/reasoning_engine.py`, `reasoning/capability_planner.py` | Bounded source orchestration, answer/delegation decision, and capability-aware planning |
 | `reasoning/query_router.py`, `reasoning/source_selector.py` | Routing signals and ordered source plans |
-| `reasoning/evidence_manager.py`, `evidence_models.py` | Evidence collection, provenance and sufficiency checks |
-| `reasoning/answer_generator.py`, `reasoning/synthesis.py`, `reasoning/self_introspection.py` | Answer modes, structured synthesis of retrieved evidence for web-research answers, and registry/config-derived self-description |
+| `reasoning/evidence_manager.py`, `reasoning/evidence_gate.py`, `reasoning/evidence_policy.py`, `evidence_models.py` | Evidence collection, provenance, sufficiency and gating policy, and evidence data models |
+| `reasoning/answer_generator.py`, `reasoning/synthesis.py`, `reasoning/self_introspection.py`, `reasoning/diagnostics.py` | Answer modes, structured synthesis of retrieved evidence for web-research answers, registry/config-derived self-description, and the structured pipeline trace |
 | `reasoning/task_validator.py`, `reasoning/task_planner.py` | Task validation and dependency-ordered action planning |
 | `content_formatting.py`, `tools/format.py` | Content normalization, type detection, paragraph reconstruction, destination rendering, verification, and repair |
 | `executor.py`, `reasoning/verifier.py`, `reasoning/recovery.py` | Sequential execution, output publication, observations, verification and bounded recovery, plus the per-step cancellation check and the real tool/observation/verification event stream |
@@ -661,8 +662,9 @@ Most runtime settings are Python constants in `config.py`; there is no backend `
 | `MAX_REASONING_SOURCES` | `3` | Maximum ordered sources consulted |
 | `MAX_REASONING_TOOL_CALLS` | `8` | Budget charged per actual reasoning tool call, including each search/fetch/read |
 | `REASONING_TIMEOUT_SECONDS` | `60.0` | Reasoning deadline checks and Ollama transport timeout configuration; not hard whole-request preemption |
+| `OLLAMA_CONNECT_TIMEOUT_SECONDS` / `OLLAMA_READ_TIMEOUT_SECONDS` | `10.0` / `120.0` | Ollama transport timeouts: connect fails fast when Ollama is down; read allows model load + generation |
 | `MAX_RECOVERY_ATTEMPTS` | `2` | Bounded recovery attempts; executor also has `MAX_PLAN_RECOVERIES = 3` |
-| `WEB_RESEARCH_MAX_RESULTS` / `WEB_RESEARCH_MAX_PAGES` | `6` / `2` | Search results requested / result pages read by reasoning |
+| `WEB_RESEARCH_MAX_RESULTS` / `WEB_RESEARCH_MAX_PAGES` | `6` / `5` | Search results requested / result pages read by reasoning |
 | `FILESYSTEM_CONTENT_MAX_FILES` / `FILESYSTEM_CONTENT_MAX_BYTES` | `200` / `200000` | Content-search file and byte bounds |
 | `EXECUTION_MODE` | `confirm` | `safe`, `confirm`, or `autonomous` permission policy |
 | `COMPUTER_ROOT` | Repository root | Allowed filesystem root |
@@ -765,7 +767,7 @@ npm --prefix frontend run build
 
 The frontend build is **`tsc -b && vite build`**, so it includes TypeScript checking and production bundling. There is no configured Python lint/typecheck command, and no frontend lint or dedicated frontend test script in `package.json`. Do not describe a build as a lint run.
 
-The suite uses `unittest` and covers these categories:
+The suite uses `unittest` and covers these categories (each category maps to one or more `tests/test_*.py` files; the benchmark suites `tests/agent_benchmark/test_benchmark.py` and `tests/test_generalization_benchmark.py` are also present):
 
 - Semantic Task/source fields, malformed model output, instructional-question versus action behavior, clarification and parameter preservation.
 - **Semantic topic decomposition** (`tests/test_topic_decomposition.py`): connector/framing-noun/content-noun separation and the structured reading; the full research matrix (“research about/on/regarding/concerning Skyrim”, “find information about Skyrim”, “look up information on Skyrim”, “tell me about Skyrim”, “research the history of Skyrim”, “research about the best Skyrim mods”); the exact failure (“research about sykrim and write it in notepad” must produce query “sykrim”, never “about sykrim”); research+transformation+destination separation; the non-research cases (poem about cars, videos about Skyrim on YouTube, explanation about photosynthesis); preservation of inner “about” and compound subjects; conservative typo correction that never rewrites a real word; and the bounded query-normalization recovery. The intermediate representation is asserted, not only the final action.

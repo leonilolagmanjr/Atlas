@@ -157,8 +157,6 @@ INTERPRETER_CONFIDENCE_THRESHOLD: float = 0.75
 CLARIFICATION_CONFIDENCE_THRESHOLD: float = 0.45
 # Bounded recovery: maximum LLM-assisted replan attempts per request.
 MAX_RECOVERY_ATTEMPTS: int = 2
-# Per-call timeout (seconds) for local Qwen reasoning stages.
-REASONING_TIMEOUT_SECONDS: float = 60.0
 # Emit a structured per-stage diagnostic trace for every request.
 DEBUG_PIPELINE: bool = False
 # Keys redacted from diagnostic traces before they are logged.

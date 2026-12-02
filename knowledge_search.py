@@ -58,8 +58,6 @@ EXPANSION_GROUPS: dict[str, tuple[str, ...]] = {
     "languages": ("programming languages", "languages", "technical skills", "skills", "technologies"),
     "project": ("projects", "completed projects", "portfolio", "experience", "achievements"),
     "projects": ("projects", "completed projects", "portfolio", "experience", "achievements"),
-    "leonilo": ("Leonilo", "Leonilo Lagman", "Lagman", "candidate", "profile", "personal information"),
-    "lagman": ("Leonilo", "Leonilo Lagman", "Lagman", "candidate", "profile", "personal information"),
 }
 
 
