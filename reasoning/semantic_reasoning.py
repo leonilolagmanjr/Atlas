@@ -34,6 +34,7 @@ evaluate evidence, or hallucinate at generation time?
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -44,10 +45,38 @@ from reasoning.evidence_policy import (
     EvidenceDecision,
     EvidencePolicy,
 )
-from reasoning.semantic_request import EVIDENCE_REQUIRED, SemanticRequest
+from reasoning.semantic_request import (
+    EVIDENCE_REQUIRED,
+    EVIDENCE_UNNECESSARY,
+    SemanticRequest,
+)
 from reasoning.semantic_understanding import SemanticUnderstanding
 
 logger = logging.getLogger(__name__)
+
+#: A recommendation request ("recommend", "which ... should", "worth buying").
+_RECOMMEND_RE = re.compile(
+    r"\b(recommend|suggest|which\b[^.?!]*\bshould|what\b[^.?!]*\bshould|worth)\b",
+    re.IGNORECASE,
+)
+
+#: Signals that a recommendation depends on current market facts (price,
+#: availability, "best", "currently"). General advice carries none of these.
+_MARKET_RE = re.compile(
+    r"\b(buy|purchase|price|pricing|cheap|cheapest|affordable|budget|cost|"
+    r"currently|available|availability|best|top|specs|specifications|review|"
+    r"dollars?|usd|eur|pesos?|php|under|below|less than|max(?:imum)?)\b",
+    re.IGNORECASE,
+)
+
+
+def _recommendation_needs_evidence(text: str, reading: SemanticRequest) -> bool:
+    """True for a recommendation whose answer depends on current market facts."""
+
+    if not reading.subject:
+        return False
+    blob = f"{text or ''} {reading.subject or ''}"
+    return bool(_RECOMMEND_RE.search(blob)) and bool(_MARKET_RE.search(blob))
 
 #: Read-only research capabilities that mean "Atlas consulted external evidence".
 _EVIDENCE_CAPABILITIES = frozenset(
@@ -168,6 +197,20 @@ class SemanticReasoning:
         evidence = self._evidence.decide(
             reading, question=text, temporal_period=temporal_period, task=task
         )
+        # A recommendation that depends on current market facts ("which laptop
+        # should I buy", "best X available now") is not stable knowledge: the
+        # policy may have exempted it as stable. Escalate to required so the
+        # router and planner consult evidence instead of answering from memory.
+        # General advice with no market signal is left untouched.
+        if (
+            evidence.requirement == EVIDENCE_UNNECESSARY
+            and not reading.local
+            and _recommendation_needs_evidence(text, reading)
+        ):
+            evidence.requirement = EVIDENCE_REQUIRED
+            evidence.freshness = "current"
+            reading.evidence_requirement = EVIDENCE_REQUIRED
+            reading.stable_knowledge = False
         capabilities = self._capabilities.plan(reading, evidence, task=task)
 
         # Reconcile: the evidence decision is authoritative, so the reading and

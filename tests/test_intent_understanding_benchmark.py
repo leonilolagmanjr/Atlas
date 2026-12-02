@@ -283,5 +283,56 @@ class EntityUnderstandingTests(unittest.TestCase):
         self.assertIn("javascript", (decision.reading.subject or "").casefold())
 
 
+class RecommendationEvidenceTests(unittest.TestCase):
+    """Recommendation requests choose an evidence policy by intent, not by keyword."""
+
+    def setUp(self) -> None:
+        self.pipeline = _Pipeline()
+
+    def _caps(self, task, decision):
+        return set(decision.capabilities.capabilities)
+
+    def test_general_advice_does_not_trigger_research(self):
+        task, decision = self.pipeline.reason("Recommend a way to organize my desk.")
+        self.assertEqual(task.evidence_requirement, "unnecessary")
+        self.assertFalse(self._caps(task, decision) & _WEB_CAPABILITIES)
+
+    def test_product_recommendation_requires_evidence(self):
+        task, decision = self.pipeline.reason("Recommend which laptop I should buy.")
+        self.assertEqual(task.evidence_requirement, "required")
+        self.assertTrue(self._caps(task, decision) & _WEB_CAPABILITIES)
+
+    def test_current_market_recommendation_requires_evidence(self):
+        task, decision = self.pipeline.reason(
+            "Recommend the best 400cc motorcycles currently available in the Philippines."
+        )
+        self.assertEqual(task.evidence_requirement, "required")
+        self.assertTrue(self._caps(task, decision) & _WEB_CAPABILITIES)
+
+    def test_personalized_recommendation_requires_evidence(self):
+        task, decision = self.pipeline.reason(
+            "Which laptop should I buy based on my requirements?"
+        )
+        self.assertEqual(task.evidence_requirement, "required")
+
+    def test_budget_recommendation_requires_evidence(self):
+        task, decision = self.pipeline.reason(
+            "Recommend a laptop under 500 dollars."
+        )
+        self.assertEqual(task.evidence_requirement, "required")
+
+    def test_comparison_is_not_a_recommendation(self):
+        task, _ = self.pipeline.reason("Compare the performance of iPhone and Samsung.")
+        self.assertEqual(task.goal, "compare")
+
+    def test_explanation_is_not_a_recommendation(self):
+        task, _ = self.pipeline.reason("Explain the difference between Python and JavaScript.")
+        self.assertIn(task.goal, {"compare", "answer"})
+
+    def test_action_is_not_a_recommendation(self):
+        task, decision = self.pipeline.reason("Buy this laptop.")
+        self.assertFalse(self._caps(task, decision) & _WEB_CAPABILITIES)
+
+
 if __name__ == "__main__":
     unittest.main()

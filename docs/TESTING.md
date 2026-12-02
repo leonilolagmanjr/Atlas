@@ -19,7 +19,7 @@ $env:ATLAS_EVAL_LIVE='1'   # add live local-model/network cases
 
 ## Current status (this revision)
 
-- `unittest discover -s tests`: **1099 ran, 0 failed, 4 skipped.**
+- `unittest discover -s tests`: **1113 ran, 0 failed, 4 skipped.**
 - Live integration (real services), excluded from the default run and enabled with
   `ATLAS_LIVE_INTEGRATION=1`: `tests/test_live_integration.py` (Ollama `qwen2.5:7b`
   inference, live `web.search`, live `web.fetch`) — **3 ran, 0 failed** on this
@@ -67,7 +67,12 @@ claim-support: supported, unsupported, mixed, stopword-ignored, empty).
 Phase 11 extends `tests/test_intent_understanding_benchmark.py` with
 `SemanticDistinctionTests` (comparison/explanation/recommendation),
 `ConstraintPreservationTests` (exclusion + quantity survive into the query), and
-`EntityUnderstandingTests` (follow-up subject replacement).
+`EntityUnderstandingTests` (follow-up subject replacement). Phase 12 adds
+`RecommendationEvidenceTests` (general advice stays local; product/current-market/
+personalized/budget recommendations require evidence; comparison/explanation/action
+are not recommendations). Phase 13 adds `tests/test_requirements.py`
+(decomposition of single vs. multi-part requests; per-requirement query coverage;
+`covered_by` term matching; integrated `_gather_web` coverage).
 
 ## Manual smoke
 

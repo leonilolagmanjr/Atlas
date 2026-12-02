@@ -89,6 +89,11 @@ appear in the retrieved evidence trigger a qualification note. This is not a sec
 model call and does not prove every claim; it targets fabricated specifics. Search
 relevance is gated by `ReasoningEngine._admit_source` (the request's target term
 must appear and content validation must pass) and scored by `_calculate_relevance`.
+`SemanticReasoning` escalates a market-dependent recommendation ("which laptop
+should I buy") to required evidence, while general advice stays local. A multi-part
+request is decomposed (`reasoning/requirements.py`) into information requirements;
+`_gather_web` researches each and records `requirement_coverage`, and `_finish`
+discloses any part it could not support.
 
 ## Known architectural debt
 

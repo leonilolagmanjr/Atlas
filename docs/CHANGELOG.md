@@ -3,6 +3,67 @@
 Record of meaningful completed changes. Newest first. Each entry: date, summary, affected
 components, user-visible impact, and verification performed. Proposed work is not recorded here.
 
+## 2026-12-02 — Phase 13: multi-part research & coverage
+
+**Summary.** Integrated multi-part question understanding into the existing
+research pipeline: a request that asks several things is decomposed into
+information requirements, each is researched, coverage is tracked, and the answer
+discloses any part it could not support. Production change.
+
+**Root cause.** `_gather_web` issued a single search for the whole request, so a
+multi-part question ("who won, who scored, who was MVP") researched only the first
+clause; later parts were never searched and could be silently omitted.
+
+**Implementation (existing pipeline only).**
+- `reasoning/requirements.py`: deterministic `decompose_requirements` +
+  `Requirement` (text, terms, `covered_by`). A single-part request returns `[]`.
+- `ReasoningEngine._gather_web`: builds one query per requirement (base query +
+  up to `MAX_REQUIREMENT_QUERIES`), reuses the existing search/fetch/`_admit_source`
+  path per query via `_search_fetch_admit`, stores
+  `task.entities["information_requirements"]` and `task.context["requirement_coverage"]`.
+- `ReasoningEngine._finish`: appends "I could not find reliable information for: …"
+  when a requirement is uncovered (unless the answer already hedges).
+- Config: `MULTI_PART_RESEARCH_ENABLED` (default True), `MAX_REQUIREMENT_QUERIES` (4).
+  No new LLM call; search/fetch counts stay bounded by the requirement cap.
+
+**Coverage before/after.** Single-part: one query (unchanged). Multi-part: 1 base +
+one per requirement; each requirement marked covered only when admitted evidence
+contains its terms.
+
+**Verification.** `unittest discover -s tests`: 1113 ran, 0 failed, 4 skipped
+(1 symlink privilege + 3 gated live). Frontend unchanged.
+
+## 2026-12-02 — Phase 12: recommendation intent & evidence policy
+
+**Summary.** Fixed the Phase 11 gap where a market-dependent recommendation was
+classified as a no-evidence answer. Production change, narrowly scoped.
+
+**Root cause.** `SemanticReasoning.reason` computed the evidence decision, but
+`EvidencePolicy.decide` downgraded a recommendation to `unnecessary` via the
+`stable_knowledge` branch, and `_apply` wrote that authoritative value back to
+`task.evidence_requirement`. The earliest responsible point was the policy's
+stable-knowledge exemption, not the interpreter.
+
+**Change.**
+- `reasoning/semantic_reasoning.py`: after the policy decision, if the request is
+  a recommendation (`_RECOMMEND_RE`) that depends on current market facts
+  (`_MARKET_RE`: buy/price/budget/best/available/current/currency/under…) and is
+  not local, escalate `evidence.requirement` to `required` (freshness current) and
+  clear `stable_knowledge`, so the router/planner consult evidence.
+- `reasoning/semantic_understanding.py`: mirrored the same recommendation branch
+  (defensive; the policy is authoritative).
+- General advice with no market signal ("recommend a way to organize my desk")
+  stays `unnecessary`; comparison/explanation/action requests are unchanged.
+
+**Evidence policy before/after.**
+- Product/market/personalized/budget recommendation: `unnecessary` → `required`
+  (web capability selected).
+- General/stable advice: `unnecessary` (unchanged).
+
+**Verification.** `unittest discover -s tests`: 1107 ran, 0 failed, 4 skipped
+(1 symlink privilege + 3 gated live). Benchmark now 22 tests, all pass. Frontend
+unchanged.
+
 ## 2026-12-02 — Phase 11: intent-understanding benchmark
 
 **Summary.** Audited the interpretation chain and added a deterministic

@@ -172,6 +172,11 @@ MAX_BACKGROUND_TOOL_WORKERS: int = 8
 # proper-noun claims that do not appear in the retrieved evidence. Deterministic,
 # no extra model call.
 CLAIM_VERIFICATION_ENABLED: bool = True
+# Split a multi-part request into distinct information requirements and research
+# each one, so no asked part is silently dropped.
+MULTI_PART_RESEARCH_ENABLED: bool = True
+# Upper bound on extra requirement queries per request (keeps research bounded).
+MAX_REQUIREMENT_QUERIES: int = 4
 # Emit a structured per-stage diagnostic trace for every request.
 DEBUG_PIPELINE: bool = False
 # Keys redacted from diagnostic traces before they are logged.

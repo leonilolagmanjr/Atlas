@@ -694,6 +694,22 @@ def _is_informational_subject(reading: SemanticRequest) -> bool:
     return True
 
 
+#: A recommendation request ("recommend", "which ... should", "worth buying").
+_RECOMMEND_RE = re.compile(
+    r"\b(recommend|suggest|which\b[^.?!]*\bshould|what\b[^.?!]*\bshould|worth)\b",
+    re.IGNORECASE,
+)
+
+#: Signals that a recommendation depends on current market facts (price,
+#: availability, "best", "currently"). General advice carries none of these.
+_MARKET_RE = re.compile(
+    r"\b(buy|purchase|price|pricing|cheap|cheapest|affordable|budget|cost|"
+    r"currently|available|availability|best|top|specs|specifications|review|"
+    r"dollars?|usd|eur|pesos?|php|under|below|less than|max(?:imum)?)\b",
+    re.IGNORECASE,
+)
+
+
 def _evidence_for(
     reading: SemanticRequest,
     structure: StructuralReading,
@@ -732,6 +748,24 @@ def _evidence_for(
     if reading.operation in {OP_ACT, OP_CREATE} and not _plan_wants_research(task):
         notes.append("the request performs a local action; no external knowledge required")
         return EVIDENCE_UNNECESSARY, notes
+
+    # 0d. A recommendation that depends on current market facts ("which laptop
+    #     should I buy", "best/cheapest X available now") is not stable knowledge:
+    #     the answer turns on specs, price, and availability that change, so it
+    #     must be answered from evidence rather than model memory. General advice
+    #     with no market signal ("recommend a way to organize my desk") is left to
+    #     the stable path below and does not trigger research.
+    market_text = f"{getattr(task, 'user_input', '') or ''} {reading.subject or ''}"
+    if (
+        reading.subject
+        and not reading.local
+        and _RECOMMEND_RE.search(market_text)
+        and _MARKET_RE.search(market_text)
+    ):
+        notes.append(
+            "a recommendation that depends on current market facts; evidence required"
+        )
+        return EVIDENCE_REQUIRED, notes
 
     # 0c. Stable factual knowledge is answerable from established knowledge.
     #

@@ -60,7 +60,11 @@ outcome is reported as unknown. Before repeating an uncertain
 `applications.write_text`, the Executor reads the target control back: present →
 the step is confirmed complete and not retried; absent → a bounded retry is safe;
 unknown → the retry is refused. Answer generation appends a language-preservation
-directive so the reply mirrors the user's language. Web-research answers get a
+directive so the reply mirrors the user's language. Market-dependent
+recommendations ("which laptop should I buy") are escalated to required evidence;
+general advice stays local. A multi-part request is decomposed into information
+requirements and each is researched, with uncovered parts disclosed. Web-research
+answers get a
 deterministic claim-support note when they contain proper-noun specifics absent
 from the retrieved evidence. Each tool call is bounded by
 `TOOL_TIMEOUT_SECONDS` (per-capability overrides); a timed-out synchronous tool

@@ -11,13 +11,14 @@ from typing import Any, Callable, Mapping
 from config import (
     CLAIM_VERIFICATION_ENABLED,
     COMPUTER_ROOT, ENABLE_GENERAL_QUESTION_FALLBACK, FILESYSTEM_CONTENT_MAX_BYTES, FILESYSTEM_CONTENT_MAX_FILES,
-    MAX_REASONING_ITERATIONS, MAX_REASONING_SOURCES, MAX_REASONING_TOOL_CALLS,
-    REASONING_TIMEOUT_SECONDS, WEB_RESEARCH_MAX_PAGES, WEB_RESEARCH_MAX_RESULTS,
+    MAX_REQUIREMENT_QUERIES, MAX_REASONING_ITERATIONS, MAX_REASONING_SOURCES, MAX_REASONING_TOOL_CALLS,
+    MULTI_PART_RESEARCH_ENABLED, REASONING_TIMEOUT_SECONDS, WEB_RESEARCH_MAX_PAGES, WEB_RESEARCH_MAX_RESULTS,
 )
 from knowledge_search import retrieve
 from models_task import Task, EvidenceState, EvidenceSource
 from reasoning.answer_generator import Answer, AnswerGenerator
 from reasoning.claim_verification import assess_claim_support
+from reasoning.requirements import decompose_requirements
 from reasoning.evidence_gate import EvidenceGate
 from reasoning.evidence_manager import EvidenceManager
 from reasoning.query_router import QueryRouter, RoutingSignals
@@ -634,16 +635,13 @@ class ReasoningEngine:
                     parameters.setdefault("query", question)
                     parameters.setdefault("max_results", self._web_max_results)
                     break
-        
+
         # If the task carries a temporal resolution, use it to formulate a
         # temporally-aware search query.  "Who won the most recent NBA Finals?"
         # becomes "2026 NBA Finals winner" - a much better search query.
         if task is not None and parameters.get("query") == question:
             temporal_dict = getattr(task, "context", {}).get("temporal_resolution", {}) or {}
             if temporal_dict.get("confidence", 0.0) > 0.5:
-                # Prefer the interpreter's cleaned query when available; fall back
-                # to normalizing the raw question so connector words do not leak
-                # into the tool call.
                 cleaned = (
                     getattr(task, "research_query", "") or
                     getattr(task, "normalized_topic", "") or
@@ -655,16 +653,61 @@ class ReasoningEngine:
                     parameters["query"] = temporaled_query
                     if task is not None:
                         task.context.setdefault("temporal_resolution", {})["search_query"] = temporaled_query
-        search = self._execute("web.search", parameters)
-        if search is None:
-            return 0
-        # Enforce relevance before ingesting. A successful search is not evidence:
-        # a page that does not match the request ("Weather today" for "who won the
-        # nba finals in 2015?") must not be counted, recorded, or grounded on. The
-        # previous code fed every result straight into the evidence manager, which
-        # is how an unrelated snippet came to support a confident factual answer.
+
         target = _evidence_target(task, question) if task is not None else question
+
+        # A multi-part request is researched part by part: one query per distinct
+        # information requirement, so no asked part is silently dropped.
+        queries: list[str] = [str(parameters["query"])]
+        requirements = []
+        if MULTI_PART_RESEARCH_ENABLED and task is not None:
+            requirements = decompose_requirements(question, subject=target)
+            if requirements:
+                task.entities["information_requirements"] = [r.to_dict() for r in requirements]
+                seen = {q.casefold() for q in queries}
+                for req in requirements[:MAX_REQUIREMENT_QUERIES]:
+                    query = req.query(target)
+                    if query and query.casefold() not in seen:
+                        seen.add(query.casefold())
+                        queries.append(query)
+
+        coverage = {req.text: "uncovered" for req in requirements}
         gained = 0
+        for query in queries:
+            query_parameters = dict(parameters)
+            query_parameters["query"] = query
+            search = self._execute("web.search", query_parameters)
+            if search is None:
+                continue
+            query_gained, admitted = self._search_fetch_admit(
+                search, evidence, evidence_state, target=target, task=task
+            )
+            gained += query_gained
+            for req in requirements:
+                if coverage.get(req.text) == "covered":
+                    continue
+                if any(
+                    req.covered_by(str(entry.get("content") or ""))
+                    for entry in admitted
+                ):
+                    coverage[req.text] = "covered"
+        if requirements and task is not None:
+            task.context["requirement_coverage"] = coverage
+        return gained
+
+    def _search_fetch_admit(
+        self,
+        search: Mapping[str, Any],
+        evidence: EvidenceManager,
+        evidence_state: EvidenceState | None,
+        *,
+        target: str,
+        task: Task | None,
+    ) -> tuple[int, list[Mapping[str, Any]]]:
+        """Fetch and admit each search result; return gained count and admitted content."""
+
+        gained = 0
+        admitted: list[Mapping[str, Any]] = []
         for item in search.get("results", [])[: self._web_max_pages]:
             if not isinstance(item, Mapping) or not item.get("url"):
                 continue
@@ -676,36 +719,33 @@ class ReasoningEngine:
                 continue
             gained += evidence.add_web_results({"results": [item]})
             gained += evidence.add_web_page(page, thumbnail_url=thumbnail_url)
+            search_snippet = str(item.get("snippet") or "").strip()
+            fetched_text = str(page.get("text") or "").strip()
+            admitted.append({"content": f"{search_snippet}\n{fetched_text}"})
             # Also add to evidence_state for synthesized answer
             if evidence_state is not None:
                     source_type = detect_source_type(page.get("url", ""), page.get("title", ""), page.get("text", ""))
                     search_title = str(item.get("title") or "").strip()
-                    search_snippet = str(item.get("snippet") or "").strip()
                     fetched_title = str(page.get("title") or "").strip()
-                    fetched_text = str(page.get("text") or "").strip()
-                    
+
                     # For video content, the search result has the actual video info
                     # The fetched page is just YouTube boilerplate. Use search data.
                     is_video_source = source_type == "video"
-                    
+
                     if is_video_source:
-                        # Use search result title (cleaner) and snippet (has view counts, etc.)
                         title = search_title or fetched_title
-                        # Build content from search snippet + any meaningful fetched content
                         content_parts = []
                         if search_snippet:
                             content_parts.append(search_snippet)
-                        # Only add fetched text if it's not just boilerplate
                         if fetched_text and len(fetched_text) > 200 and "About Press Copyright" not in fetched_text[:200]:
                             content_parts.append(fetched_text)
                         content = "\n\n".join(content_parts) if content_parts else search_snippet
                     else:
-                        # Non-video: use fetched content with search snippet as prefix
                         title = search_title if len(search_title) > len(fetched_title) else fetched_title
                         content = fetched_text
                         if search_snippet and search_snippet not in content:
                             content = f"{search_snippet}\n\n{content}"
-                    
+
                     from models_task import EvidenceSource
                     source = EvidenceSource(
                         source_id=f"src_{len(evidence_state.sources)}",
@@ -721,7 +761,7 @@ class ReasoningEngine:
                     )
                     source.relevance_score = self._calculate_relevance(source, evidence_state)
                     evidence_state.add_source(source)
-        return gained
+        return gained, admitted
 
     def _gather_files(self, task: Task, signals: RoutingSignals, evidence: EvidenceManager) -> int:
         intent = signals.file_intent
@@ -1345,5 +1385,14 @@ class ReasoningEngine:
                 answer.text = answer.text.rstrip() + (
                     "\n\nNote: some specific details above could not be confirmed "
                     "from the retrieved sources."
+                )
+        coverage = task.context.get("requirement_coverage") if task is not None else None
+        if answer.mode is ResponseMode.WEB_RESEARCH and isinstance(coverage, dict):
+            missing = [text for text, status in coverage.items() if status != "covered"]
+            if missing and not _HEDGE_RE.search(answer.text):
+                answer.text = answer.text.rstrip() + (
+                    "\n\nI could not find reliable information for: "
+                    + "; ".join(missing)
+                    + "."
                 )
         return answer

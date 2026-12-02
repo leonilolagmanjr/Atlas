@@ -44,6 +44,8 @@ Classifications used here:
 | Answer language preservation (reply mirrors the user's language; source text cannot flip it) | Implemented and verified |
 | Claim-level support check (proper-noun claims absent from evidence trigger a qualification note; deterministic, no extra model call) | Implemented and verified |
 | Interpretation benchmark (semantic distinctions, constraint/exclusion preservation, entity/follow-up understanding asserted on Task-IR) | Implemented and verified |
+| Recommendation evidence policy (market-dependent recommendations require evidence; general advice stays local) | Implemented and verified |
+| Multi-part research (decompose a request into information requirements, research each, track coverage, disclose unsupported parts) | Implemented and verified |
 
 ## Tools and execution
 

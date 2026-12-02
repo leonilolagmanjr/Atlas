@@ -35,13 +35,14 @@ repository root.
 | `reasoning/semantic_analysis.py` | Deterministic structural reading (comparative/freshness/locality/event) |
 | `reasoning/semantic_request.py` | `SemanticRequest` data model + enums |
 | `reasoning/semantic_understanding.py` | Model-first understanding with structural fallback |
-| `reasoning/semantic_reasoning.py` | Orchestrator the Brain calls |
+| `reasoning/semantic_reasoning.py` | Orchestrator the Brain calls; escalates market-dependent recommendations to required evidence |
 | `reasoning/semantic_query.py` | Meaning -> search query |
 | `reasoning/semantic_resolution.py` | Shared entity/destination/query resolver, app-name source, typo correction |
 | `reasoning/topic_extraction.py` | Semantic topic decomposition + query normalization (`TopicReading`) |
 | `reasoning/intent_engine.py`, `reasoning/reference_resolver.py`, `reasoning/correction_memory.py`, `reasoning/temporal_resolution.py` | Intent Engine 2.0, reference resolution, interpretation lessons, temporal/freshness |
 | `reasoning/reasoning_engine.py`, `reasoning/capability_planner.py` | Source orchestration, answer/delegation, capability-aware planning |
 | `reasoning/query_router.py`, `reasoning/source_selector.py` | Routing signals, ordered source plans |
+| `reasoning/requirements.py` | Deterministic multi-part decomposition into information requirements + coverage matching |
 | `reasoning/claim_verification.py` | Deterministic claim-support check: proper-noun claims in an answer vs. retrieved evidence |
 | `reasoning/evidence_manager.py`, `reasoning/evidence_gate.py`, `reasoning/evidence_policy.py`, `evidence_models.py` | Evidence collection, sufficiency, gating policy, evidence models |
 | `reasoning/answer_generator.py`, `reasoning/synthesis.py`, `reasoning/self_introspection.py`, `reasoning/diagnostics.py` | Answer modes, synthesis, self-description, pipeline trace; appends a language-preservation directive to every answer prompt |
