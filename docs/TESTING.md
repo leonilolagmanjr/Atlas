@@ -19,7 +19,7 @@ $env:ATLAS_EVAL_LIVE='1'   # add live local-model/network cases
 
 ## Current status (this revision)
 
-- `unittest discover -s tests`: **1093 ran, 0 failed, 4 skipped.**
+- `unittest discover -s tests`: **1099 ran, 0 failed, 4 skipped.**
 - Live integration (real services), excluded from the default run and enabled with
   `ATLAS_LIVE_INTEGRATION=1`: `tests/test_live_integration.py` (Ollama `qwen2.5:7b`
   inference, live `web.search`, live `web.fetch`) — **3 ran, 0 failed** on this
@@ -64,6 +64,10 @@ no retry, absent → safe retry, unknown/error → refuse) and
 `tests/test_answer_language.py` (answer prompts preserve the user's language).
 Phase 10 adds `tests/test_claim_verification.py` (deterministic proper-noun
 claim-support: supported, unsupported, mixed, stopword-ignored, empty).
+Phase 11 extends `tests/test_intent_understanding_benchmark.py` with
+`SemanticDistinctionTests` (comparison/explanation/recommendation),
+`ConstraintPreservationTests` (exclusion + quantity survive into the query), and
+`EntityUnderstandingTests` (follow-up subject replacement).
 
 ## Manual smoke
 

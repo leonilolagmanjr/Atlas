@@ -3,6 +3,33 @@
 Record of meaningful completed changes. Newest first. Each entry: date, summary, affected
 components, user-visible impact, and verification performed. Proposed work is not recorded here.
 
+## 2026-12-02 — Phase 11: intent-understanding benchmark
+
+**Summary.** Audited the interpretation chain and added a deterministic
+interpretation benchmark. No production behavior change (the audit found the
+existing Task-IR preserves the tested distinctions; a code change would have been
+speculative and regression-prone).
+
+**Audit findings (earliest distortion points).**
+- Constraints/exclusions **are** preserved into `research_query` (e.g.
+  "exclude products from Microsoft" survives); quantity is preserved.
+- Comparison vs. explanation vs. recommendation are **not** collapsed into a
+  mutation; recommendation currently classifies as a direct answer
+  (`evidence_requirement=unnecessary`) — a known gap for external product
+  recommendations, left unchanged to avoid a keyword rule.
+- Follow-up subject replacement works ("Now do the same for JavaScript").
+- The "supplied failing conversation" was **not present** in the repo/prompt, so
+  no exact reproduction was possible; this is reported as a limitation.
+
+**Implemented.**
+- `tests/test_intent_understanding_benchmark.py`: added
+  `SemanticDistinctionTests`, `ConstraintPreservationTests`,
+  `EntityUnderstandingTests` (assertions on Task-IR goal/entities/subject, never
+  exact query strings).
+
+**Verification.** `unittest discover -s tests`: 1099 ran, 0 failed, 4 skipped
+(1 symlink privilege + 3 gated live). Frontend unchanged.
+
 ## 2026-12-02 — Phase 10: claim-level answer verification
 
 **Summary.** Added a deterministic, no-extra-model-call claim-support pass over

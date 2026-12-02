@@ -226,5 +226,62 @@ class AmbiguousRequestTests(unittest.TestCase):
                 )
 
 
+class SemanticDistinctionTests(unittest.TestCase):
+    """Similar wording, different objectives, must not collapse to one intent."""
+
+    def setUp(self) -> None:
+        self.pipeline = _Pipeline()
+
+    def test_comparison_is_a_comparison(self):
+        task, _ = self.pipeline.reason("Compare the performance of iPhone and Samsung.")
+        self.assertEqual(task.goal, "compare")
+
+    def test_explanation_is_not_a_mutation(self):
+        task, _ = self.pipeline.reason("Explain the difference between Python and JavaScript.")
+        self.assertIn(task.goal, {"compare", "answer"})
+        self.assertFalse(self.pipeline.action_capabilities(task) & _WRITE_CAPABILITIES)
+
+    def test_recommendation_is_not_a_mutation(self):
+        # A recommendation may be answered directly or researched, but it must not
+        # silently become a file-mutating action.
+        task, _ = self.pipeline.reason("Recommend which laptop I should buy.")
+        self.assertIn(task.goal, {"answer", "research"})
+        self.assertFalse(self.pipeline.action_capabilities(task) & _WRITE_CAPABILITIES)
+
+
+class ConstraintPreservationTests(unittest.TestCase):
+    """Explicit constraints must survive interpretation into the research query."""
+
+    def setUp(self) -> None:
+        self.pipeline = _Pipeline()
+
+    def test_exclusion_survives_into_the_query(self):
+        task, _ = self.pipeline.reason(
+            "Find alternatives to Notion, but exclude products from Microsoft."
+        )
+        query = str(task.entities.get("research_query") or "").casefold()
+        self.assertIn("exclude", query)
+        self.assertIn("microsoft", query)
+
+    def test_quantity_is_preserved(self):
+        task, _ = self.pipeline.reason("Find the cheapest 4K monitor under 300 dollars.")
+        self.assertEqual(task.entities.get("quantity"), 4)
+
+
+class EntityUnderstandingTests(unittest.TestCase):
+    """The subject, not a related entity, is what the request is about."""
+
+    def setUp(self) -> None:
+        self.pipeline = _Pipeline()
+        self.prior, _ = self.pipeline.reason("Research the latest Python developments.")
+
+    def test_follow_up_replaces_the_subject(self):
+        task, decision = self.pipeline.reason(
+            "Now do the same for JavaScript.", prior_task=self.prior
+        )
+        self.assertEqual(task.goal, "research")
+        self.assertIn("javascript", (decision.reading.subject or "").casefold())
+
+
 if __name__ == "__main__":
     unittest.main()

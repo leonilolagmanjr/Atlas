@@ -43,6 +43,7 @@ Classifications used here:
 | Content formatting pipeline (normalize -> detect -> reconstruct -> render -> verify -> repair) | Implemented and verified |
 | Answer language preservation (reply mirrors the user's language; source text cannot flip it) | Implemented and verified |
 | Claim-level support check (proper-noun claims absent from evidence trigger a qualification note; deterministic, no extra model call) | Implemented and verified |
+| Interpretation benchmark (semantic distinctions, constraint/exclusion preservation, entity/follow-up understanding asserted on Task-IR) | Implemented and verified |
 
 ## Tools and execution
 
