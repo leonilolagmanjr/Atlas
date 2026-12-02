@@ -33,6 +33,7 @@ from reasoning.intent_engine import IntentEngine
 from reasoning.interpreter import classify_category
 from reasoning.reasoning_engine import ReasoningEngine
 from reasoning.recovery import RecoveryManager
+from reasoning.relevance import lazy_embed
 from reasoning.semantic_reasoning import SemanticDecision, SemanticReasoning
 from reasoning.self_introspection import SelfIntrospection
 from reasoning.task_interpreter import SemanticTaskInterpreter
@@ -141,6 +142,7 @@ class Brain:
             ),
             capabilities=self._capabilities,
             retrieve=partial(retrieve_knowledge, vector_store=vector_store),
+            embed=lazy_embed,
         )
 
 

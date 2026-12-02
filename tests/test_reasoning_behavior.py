@@ -43,7 +43,14 @@ class FakeAsk:
         return self.answer
 
 
-def web_search_output(_name, _parameters):
+def web_search_output(_name, parameters):
+    query = str((parameters or {}).get("query", "")).casefold()
+    if "gpu" in query or "nvidia" in query:
+        title = "NVIDIA RTX 5090 Review"
+        snippet = "The newest NVIDIA GPU is the RTX 5090, released in 2025."
+    else:
+        title = "Python Release 3.13.0"
+        snippet = "Python 3.13.0 is the newest major release of Python."
     return ToolResult(
         success=True,
         status="completed",
@@ -51,9 +58,9 @@ def web_search_output(_name, _parameters):
             "provider": "test",
             "results": [
                 {
-                    "title": "Python Release 3.13.0",
+                    "title": title,
                     "url": "https://www.python.org/downloads/",
-                    "snippet": "Python 3.13.0 is the newest major release of Python.",
+                    "snippet": snippet,
                 }
             ],
         },

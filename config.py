@@ -177,6 +177,9 @@ CLAIM_VERIFICATION_ENABLED: bool = True
 MULTI_PART_RESEARCH_ENABLED: bool = True
 # Upper bound on extra requirement queries per request (keeps research bounded).
 MAX_REQUIREMENT_QUERIES: int = 4
+# Use the local sentence-embedding model for semantic source relevance. Falls
+# back to lexical overlap automatically if the model cannot be loaded.
+SEMANTIC_RELEVANCE_ENABLED: bool = True
 # Emit a structured per-stage diagnostic trace for every request.
 DEBUG_PIPELINE: bool = False
 # Keys redacted from diagnostic traces before they are logged.

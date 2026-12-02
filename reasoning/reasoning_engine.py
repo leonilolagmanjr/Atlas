@@ -12,13 +12,15 @@ from config import (
     CLAIM_VERIFICATION_ENABLED,
     COMPUTER_ROOT, ENABLE_GENERAL_QUESTION_FALLBACK, FILESYSTEM_CONTENT_MAX_BYTES, FILESYSTEM_CONTENT_MAX_FILES,
     MAX_REQUIREMENT_QUERIES, MAX_REASONING_ITERATIONS, MAX_REASONING_SOURCES, MAX_REASONING_TOOL_CALLS,
-    MULTI_PART_RESEARCH_ENABLED, REASONING_TIMEOUT_SECONDS, WEB_RESEARCH_MAX_PAGES, WEB_RESEARCH_MAX_RESULTS,
+    MULTI_PART_RESEARCH_ENABLED, REASONING_TIMEOUT_SECONDS, SEMANTIC_RELEVANCE_ENABLED,
+    WEB_RESEARCH_MAX_PAGES, WEB_RESEARCH_MAX_RESULTS,
 )
 from knowledge_search import retrieve
 from models_task import Task, EvidenceState, EvidenceSource
 from reasoning.answer_generator import Answer, AnswerGenerator
 from reasoning.claim_verification import assess_claim_support
 from reasoning.requirements import decompose_requirements
+from reasoning.relevance import evaluate as evaluate_relevance
 from reasoning.evidence_gate import EvidenceGate
 from reasoning.evidence_manager import EvidenceManager
 from reasoning.query_router import QueryRouter, RoutingSignals
@@ -146,12 +148,14 @@ class ReasoningEngine:
         timeout_seconds: float = REASONING_DEADLINE_SECONDS,
         filesystem_root: Path = COMPUTER_ROOT,
         allow_general_fallback: bool = ENABLE_GENERAL_QUESTION_FALLBACK,
+        embed: Any = None,
     ) -> None:
         self._introspection = self_introspection
         self._answers = answer_generator
         self._run_tool = tool_runner
         self._retrieve = retrieve
         self._capabilities = capabilities
+        self._embed = embed if SEMANTIC_RELEVANCE_ENABLED else None
         self._router = QueryRouter()
         self._selector = SourceSelector(capabilities)
         self._evidence_gate = EvidenceGate()
@@ -595,6 +599,10 @@ class ReasoningEngine:
         haystack = f"{title}\n{content}".casefold()
         # A target that names the subject must actually appear in the source.
         if terms and not any(term in haystack for term in terms):
+            if task is not None:
+                task.context.setdefault("rejected_sources", []).append(
+                    {"url": str(page.get("url") or ""), "reason": "wrong subject"}
+                )
             return False
         try:
             validation = validate_content(
@@ -614,7 +622,29 @@ class ReasoningEngine:
         except Exception:  # noqa: BLE001 - validation must never break a turn
             logger.exception("Source validation failed")
             return True
-        return bool(validation.ok)
+        if not validation.ok:
+            if task is not None:
+                task.context.setdefault("rejected_sources", []).append(
+                    {"url": str(page.get("url") or ""), "reason": "failed content validation"}
+                )
+            return False
+        # Hybrid semantic relevance: subject + requested-information + usefulness.
+        relevance = evaluate_relevance(
+            content, subject=target, requirement=target, embed=self._embed
+        )
+        if task is not None:
+            task.context.setdefault("source_relevance", []).append(
+                {"url": str(page.get("url") or ""), **relevance.to_dict()}
+            )
+            if not relevance.admitted:
+                task.context.setdefault("rejected_sources", []).append(
+                    {
+                        "url": str(page.get("url") or ""),
+                        "reason": relevance.reason,
+                        "relevance": relevance.to_dict(),
+                    }
+                )
+        return relevance.admitted
 
     @staticmethod
     def _content_type_for(task: Task | None) -> str:
@@ -687,7 +717,7 @@ class ReasoningEngine:
                 if coverage.get(req.text) == "covered":
                     continue
                 if any(
-                    req.covered_by(str(entry.get("content") or ""))
+                    req.covered_by(str(entry.get("content") or ""), subject=target)
                     for entry in admitted
                 ):
                     coverage[req.text] = "covered"

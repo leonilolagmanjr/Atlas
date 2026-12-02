@@ -42,7 +42,8 @@ repository root.
 | `reasoning/intent_engine.py`, `reasoning/reference_resolver.py`, `reasoning/correction_memory.py`, `reasoning/temporal_resolution.py` | Intent Engine 2.0, reference resolution, interpretation lessons, temporal/freshness |
 | `reasoning/reasoning_engine.py`, `reasoning/capability_planner.py` | Source orchestration, answer/delegation, capability-aware planning |
 | `reasoning/query_router.py`, `reasoning/source_selector.py` | Routing signals, ordered source plans |
-| `reasoning/requirements.py` | Deterministic multi-part decomposition into information requirements + coverage matching |
+| `reasoning/requirements.py` | Deterministic multi-part decomposition into information requirements + subject-gated coverage matching |
+| `reasoning/relevance.py` | Hybrid source relevance: distinct subject / question / evidence / sufficiency signals; semantic (local sentence-embedding) when an embedder is supplied, lexical overlap otherwise; records per-source admission reasons |
 | `reasoning/claim_verification.py` | Deterministic claim-support check: proper-noun claims in an answer vs. retrieved evidence |
 | `reasoning/evidence_manager.py`, `reasoning/evidence_gate.py`, `reasoning/evidence_policy.py`, `evidence_models.py` | Evidence collection, sufficiency, gating policy, evidence models |
 | `reasoning/answer_generator.py`, `reasoning/synthesis.py`, `reasoning/self_introspection.py`, `reasoning/diagnostics.py` | Answer modes, synthesis, self-description, pipeline trace; appends a language-preservation directive to every answer prompt |

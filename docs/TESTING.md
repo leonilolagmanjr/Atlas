@@ -72,7 +72,10 @@ Phase 11 extends `tests/test_intent_understanding_benchmark.py` with
 personalized/budget recommendations require evidence; comparison/explanation/action
 are not recommendations). Phase 13 adds `tests/test_requirements.py`
 (decomposition of single vs. multi-part requests; per-requirement query coverage;
-`covered_by` term matching; integrated `_gather_web` coverage).
+`covered_by` term matching; integrated `_gather_web` coverage). Phase 14 adds
+`tests/test_relevance.py` (semantic vs. lexical similarity, subject-mismatch and
+off-topic rejection, short-but-relevant admission, and subject-gated
+`covered_by`).
 
 ## Manual smoke
 

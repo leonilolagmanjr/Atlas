@@ -53,12 +53,21 @@ class Requirement:
             return f"{subject} {text}"
         return text
 
-    def covered_by(self, evidence_text: str) -> bool:
-        """True when the evidence actually contains this requirement's terms."""
+    def covered_by(self, evidence_text: str, *, subject: str = "") -> bool:
+        """True when the evidence actually contains this requirement's terms.
+
+        When ``subject`` is supplied the evidence must also mention that subject,
+        so an unrelated page that happens to share a word cannot count as
+        covering the requirement.
+        """
 
         haystack = (evidence_text or "").casefold()
         if not self.terms:
             return False
+        if subject:
+            subject_terms = _terms(subject)
+            if subject_terms and not any(term in haystack for term in subject_terms):
+                return False
         # Any one distinctive term is enough to associate evidence with the
         # requirement; requiring all would reject valid sources that phrase the
         # answer differently.

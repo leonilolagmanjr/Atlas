@@ -392,7 +392,7 @@ PDF file tools reuse pypdf with input-size, page-count, output-size, and between
 
 ### Web and answer quality
 
-`web.search` uses public search providers with per-provider failure isolation and relevance filtering. YouTube requests can return watch links and native thumbnails. `web.fetch` reads bounded public HTML/plain text, treats it as untrusted evidence, and does not execute page scripts or save downloads.
+`web.search` uses public search providers with per-provider failure isolation and relevance filtering. YouTube requests can return watch links and native thumbnails. `web.fetch` reads bounded public HTML/plain text, treats it as untrusted evidence, and does not execute page scripts or save downloads. When the reasoning engine gathers web evidence it also scores each fetched page with `reasoning/relevance.py` on distinct signals (subject, requested-information, evidence usefulness) — semantic when the local sentence-embedding model is available, lexical otherwise — and rejects off-topic or subject-mismatched pages with a reason recorded on the task.
 
 ### Task-aware retrieval (`web.research`)
 

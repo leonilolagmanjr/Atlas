@@ -46,6 +46,7 @@ Classifications used here:
 | Interpretation benchmark (semantic distinctions, constraint/exclusion preservation, entity/follow-up understanding asserted on Task-IR) | Implemented and verified |
 | Recommendation evidence policy (market-dependent recommendations require evidence; general advice stays local) | Implemented and verified |
 | Multi-part research (decompose a request into information requirements, research each, track coverage, disclose unsupported parts) | Implemented and verified |
+| Semantic source relevance & quality (local sentence-embedding scoring of subject / requested-information / evidence; off-topic or subject-mismatched pages rejected with a recorded reason; requirement coverage gated on the subject) | Implemented and verified |
 
 ## Tools and execution
 

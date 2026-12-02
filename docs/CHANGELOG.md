@@ -3,6 +3,41 @@
 Record of meaningful completed changes. Newest first. Each entry: date, summary, affected
 components, user-visible impact, and verification performed. Proposed work is not recorded here.
 
+## 2026-12-02 — Phase 14: semantic evidence relevance & source quality
+
+**Summary.** Reused the existing local sentence-embedding model to score retrieved
+sources on distinct relevance signals (subject, requested-information, evidence
+usefulness, sufficiency) and to gate requirement coverage on the subject. Sources
+that do not address the request are now rejected with a recorded reason instead of
+being counted as evidence. Production change; no new execution or answer engine.
+
+**Root cause.** `_admit_source` accepted any page that passed lexical
+`validate_content`, so an off-topic result that shared a word could verify a
+factual answer, and `Requirement.covered_by` matched on a single term without
+confirming the subject.
+
+**Implementation (existing pipeline only).**
+- `reasoning/relevance.py`: `evaluate()` returns a `Relevance` with `subject`,
+  `question`, `evidence`, `sufficiency`, `semantic`, `admitted`, `reason`.
+  `semantic_similarity()` uses a supplied embedder (the same
+  `sentence_transformers` model the vector store uses) and degrades to lexical
+  overlap when none is available; `lazy_embed` loads the model on first use.
+- `ReasoningEngine._admit_source`: runs relevance after `validate_content`,
+  records `task.context["source_relevance"]` and `["rejected_sources"]` with the
+  reason, and rejects wrong-subject / off-topic / contentless pages.
+- `ReasoningEngine.__init__`: new `embed` parameter; `Brain` passes `lazy_embed`
+  so production uses semantic relevance while tests stay lexical/fast.
+- `reasoning/requirements.py`: `Requirement.covered_by(text, *, subject="")`
+  requires the subject to appear when supplied; `_gather_web` passes the target.
+- Config: `SEMANTIC_RELEVANCE_ENABLED` (default True).
+
+**Coverage before/after.** Before: any validation-passing page counted; coverage
+matched on one term. After: subject + requested-information + usefulness required;
+coverage requires the subject; rejections are auditable in `task.context`.
+
+**Verification.** `unittest discover -s tests`: 1113 run, 0 failures, 4 skipped
+(13 new in `tests/test_relevance.py`). `npm --prefix frontend run build`: success.
+
 ## 2026-12-02 — Phase 13: multi-part research & coverage
 
 **Summary.** Integrated multi-part question understanding into the existing

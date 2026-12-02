@@ -87,12 +87,17 @@ Web-research answers pass a deterministic claim-support check
 (`reasoning/claim_verification.py`): proper-noun claims in the answer that do not
 appear in the retrieved evidence trigger a qualification note. This is not a second
 model call and does not prove every claim; it targets fabricated specifics. Search
-relevance is gated by `ReasoningEngine._admit_source` (the request's target term
-must appear and content validation must pass) and scored by `_calculate_relevance`.
+relevance is gated by `ReasoningEngine._admit_source`: the request's target term
+must appear, content validation must pass, and `reasoning/relevance.py` scores the
+page on distinct signals (subject, requested-information, evidence usefulness,
+sufficiency) — semantic when a local sentence-embedding embedder is supplied
+(`Brain` passes `lazy_embed`), lexical otherwise. Off-topic or subject-mismatched
+pages are rejected with a reason recorded in `task.context`.
 `SemanticReasoning` escalates a market-dependent recommendation ("which laptop
 should I buy") to required evidence, while general advice stays local. A multi-part
 request is decomposed (`reasoning/requirements.py`) into information requirements;
-`_gather_web` researches each and records `requirement_coverage`, and `_finish`
+`_gather_web` researches each and records `requirement_coverage` (each requirement
+must be covered by evidence that also mentions the subject), and `_finish`
 discloses any part it could not support.
 
 ## Known architectural debt
