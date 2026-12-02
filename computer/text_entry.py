@@ -138,6 +138,9 @@ class ApplicationTextEntryTool(Tool):
         permission_level=PermissionLevel.MEDIUM_RISK,
         risk_level=RiskLevel.MEDIUM,
         verifiable=True,
+        # Typing is not idempotent: a retry after an uncertain outcome can
+        # duplicate the text. Recovery must confirm the effect, not repeat it.
+        retry_safe=False,
     )
 
     def __init__(self, *, startup_wait_seconds: float = 1.5) -> None:

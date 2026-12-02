@@ -9,7 +9,6 @@ from computer.perception import (
     list_titled_window_handles,
 )
 from computer.text_entry import ApplicationTextEntryTool
-from intent_classifier import IntentClassifier
 from planner import Planner
 
 
@@ -43,11 +42,6 @@ class _FakeUser32:
 
 
 class TextEntryTests(unittest.TestCase):
-    def test_poem_request_is_write_application_intent(self):
-        result = IntentClassifier().classify("Create a short poem in Notepad")
-
-        self.assertEqual(result.intent, "WRITE_APPLICATION")
-
     def test_poem_request_plans_notepad_text_entry(self):
         # The structured path generates content first, then writes it to the
         # destination. The legacy path (no structured intent) still plans a
@@ -62,27 +56,34 @@ class TextEntryTests(unittest.TestCase):
         self.assertEqual(step.metadata["tool"], "applications.write_text")
         self.assertEqual(step.metadata["parameters"]["application"], "Notepad")
 
-    def test_structured_poem_request_generates_then_writes(self):
-        from models import StructuredIntent
-        structured = StructuredIntent(
-            intent="write_content",
-            action="create",
-            content_type="poem",
-            destination="Notepad",
-            topic="cars",
-            confidence=0.95,
-        )
-        decision = Planner().create_plan("create a poem about cars in notepad", structured=structured)
+    def test_poem_request_generates_then_writes(self):
+        # The authoritative Task-IR path generates content first, then writes it
+        # to the destination, preserving the topic across the handoff.
+        from computer.runtime import register_read_only_tools
+        from config import COMPUTER_ROOT
+        from reasoning.task_interpreter import SemanticTaskInterpreter
+        from reasoning.task_planner import TaskPlanner
+        from tools.capabilities import CapabilityRegistry
+        from tools.registry import ToolRegistry
 
-        self.assertEqual(decision.strategy, "deterministic_application_text_entry")
+        registry = ToolRegistry()
+        register_read_only_tools(registry, root=COMPUTER_ROOT, ask=None)
+        caps = CapabilityRegistry(registry)
+        interpreter = SemanticTaskInterpreter(
+            ask=None, capabilities=caps, capability_catalog=caps.render_catalog()
+        )
+        text = "create a poem about cars in notepad"
+        task = interpreter.interpret(text)
+        decision = TaskPlanner(capabilities=caps).create_plan(task, user_question=text)
+
         tools = [step.metadata.get("tool") for step in decision.plan.steps]
-        self.assertEqual(tools, ["content.generate", "applications.write_text"])
         self.assertEqual(
-            decision.plan.steps[0].metadata["parameters"]["topic"], "cars"
+            tools, ["content.generate", "content.format", "applications.write_text"]
         )
-        self.assertEqual(
-            decision.plan.steps[1].metadata["parameters"]["application"], "Notepad"
-        )
+        generate = decision.plan.steps[0].metadata["parameters"]
+        self.assertEqual(generate["topic"], "cars")
+        write = decision.plan.steps[-1].metadata["parameters"]
+        self.assertEqual(write["application"].casefold(), "notepad")
 
     @patch("computer.text_entry.resolve_application_name")
     @patch("computer.text_entry.subprocess.Popen")

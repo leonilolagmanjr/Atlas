@@ -762,23 +762,36 @@ class SemanticTaskInterpreter:
         entities: dict[str, Any] = {}
 
         # Detect explicit search intent first.
-        has_search_verb = not self._instructional_question(text) and any(
-            re.search(pattern, lowered)
-            for verb, pattern in [
-                ("search", r"\bsearch\b"),
-                ("find", r"\bfind\b"),
-                ("look", r"\blook\s+(?:up|for|in)\b"),
-                ("show", r"\bshow\b"),
-                ("get", r"\bget\b"),
-                ("pull", r"\bpull\b"),
-                ("browse", r"\bbrowse\b"),
-                ("google", r"\bgoogle\b"),
-                # "research X", "research about X", "research how X works" are all
-                # retrieval; the connector is optional, not required.
-                ("research", r"\bresearch(?:es|ing)?\b"),
-            ]
-        )
+        search_patterns = [
+            ("search", r"\bsearch\b"),
+            ("find", r"\bfind\b"),
+            ("look", r"\blook\s+(?:up|for|in)\b"),
+            ("show", r"\bshow\b"),
+            ("get", r"\bget\b"),
+            ("pull", r"\bpull\b"),
+            ("browse", r"\bbrowse\b"),
+            ("google", r"\bgoogle\b"),
+            # "research X", "research about X", "research how X works" are all
+            # retrieval; the connector is optional, not required.
+            ("research", r"\bresearch(?:es|ing)?\b"),
+        ]
+        search_starts = [
+            match.start()
+            for _verb, pattern in search_patterns
+            if (match := re.search(pattern, lowered))
+        ]
+        has_search_verb = not self._instructional_question(text) and bool(search_starts)
         has_create_verb = any(re.search(rf"\b{verb}\w*\b", lowered) for verb in _CREATE_VERBS)
+        # A search verb that appears only inside the topic span ("write a poem
+        # about search engines", "compose an essay about search technology") is
+        # part of the subject, not the request's operation. When an explicit
+        # create verb governs the request, such a topic-internal token must not
+        # turn a creative task into a web search: the operation is the leading
+        # verb, and a search verb before the topic connector still governs.
+        if has_create_verb and has_search_verb:
+            about = _ABOUT_RE.search(lowered)
+            if about and all(start >= about.start() for start in search_starts):
+                has_search_verb = False
         has_open_verb = any(re.search(rf"\b{verb}\w*\b", lowered) for verb in _OPEN_VERBS)
         # An "informational about" request ("tell me about X", "give me
         # information about X", "what about X") asks *about a subject* even
@@ -2641,32 +2654,3 @@ def _matches_any(text: str, terms: Iterable[str]) -> bool:
         elif re.search(rf"\b{re.escape(term)}\b", text):
             return True
     return False
-
-def task_to_intent_shim(task: Task) -> dict[str, Any]:
-    """Adapt a task into the flat mapping the legacy planner expects.
-
-    Lets the new Task pipeline reuse deterministic legacy plans (retrieval,
-    comparison, summarization) without keeping two interpreters.
-    """
-
-    entities = task.entities
-    return {
-        "intent": {
-            "content_creation": "write_content",
-            "computer_action": "computer_action",
-            "search": "search",
-            "informational": "knowledge_query",
-            "conversation": "knowledge_query",
-        }.get(task.task_type, "unknown"),
-        "action": None,
-        "target": entities.get("site"),
-        "content_type": entities.get("content_type"),
-        "topic": entities.get("topic"),
-        "query": entities.get("topic"),
-        "destination": entities.get("application") or entities.get("folder"),
-        "tone": entities.get("tone"),
-        "length": entities.get("length"),
-        "sort": entities.get("sort"),
-        "confidence": task.confidence,
-        "source": task.source,
-    }

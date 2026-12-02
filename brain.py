@@ -24,7 +24,7 @@ from computer.runtime import build_computer_observer
 from experience.service import ExperienceService
 from knowledge_search import retrieve as retrieve_knowledge
 from llm import ask
-from models import ExecutionContext, PlanStatus, StructuredIntent, TaskStatus
+from models import ExecutionContext, PlanStatus, TaskStatus
 from models_task import Task, TaskAction
 from planner import Planner
 from reasoning.diagnostics import PipelineTrace
@@ -73,7 +73,6 @@ class Brain:
         #: the Conversation Runtime so a stopped turn really stops.
         self._cancel: Callable[[], bool] | None = None
         # Conversation-scoped task state for follow-ups ("make it about cars").
-        self._active_intent: StructuredIntent | None = None
         self._active_task: Task | None = None
         #: The most recent semantic decision (understanding + evidence +
         #: capability selection), exposed for diagnostics and the answerability
@@ -238,13 +237,8 @@ class Brain:
             trace.record_task(task.to_dict())
             trace.record_validation(task_validation.to_dict())
 
-            # Keep a legacy StructuredIntent view so knowledge/compare/summarize
-            # workflows and diagnostics stay intact without a second interpreter.
-            structured = self._structured_view(task)
-            context.structured_intent = structured
-            context.intent_category = classify_category(structured, user_input)
-            context.metadata["structured_intent"] = structured.to_dict()
-            trace.record_intent(structured)
+            context.intent_category = classify_category(task, user_input)
+            trace.record_intent(task)
             # The reasoning engine is the ONLY path that enforces evidence
             # discipline: it routes to WEB, gathers evidence, and evaluates
             # whether the evidence actually supports the claim. Both the general
@@ -351,7 +345,6 @@ class Brain:
                         if context.final_response:
                             self._memory_manager.append_message(role="assistant", content=context.final_response)
                     self._active_task = task
-                    self._active_intent = structured
                     trace.record_response(context.final_response)
                     return self._complete(context, started_at, trace)
 
@@ -367,7 +360,6 @@ class Brain:
                 context.final_response = question
                 context.status = TaskStatus.UNCERTAIN
                 self._active_task = task
-                self._active_intent = structured
                 trace.record_response(context.final_response)
                 return self._complete(context, started_at, trace)
 
@@ -400,7 +392,7 @@ class Brain:
                 legacy_planner=self._planner.create_plan,
                 experience_context=experience_context.text,
             )
-            context.intent = structured.intent
+            context.intent = task.task_type
             context.execution_plan = planner_decision.plan
             context.metadata["planner_decision"] = planner_decision
             context.metadata["task_requires_confirmation"] = task_validation.requires_confirmation
@@ -440,7 +432,6 @@ class Brain:
             if context.status == TaskStatus.COMPLETED:
                 # Only remember a completed task as reusable context.
                 self._active_task = task
-                self._active_intent = structured
             trace.record_execution(context)
             # 5b. Experience memory: record a compact, unevaluated experience for
             # a meaningful completed task so the user's Success/Failed answer has
@@ -509,11 +500,6 @@ class Brain:
             if DEBUG_PIPELINE:
                 trace.log()
         return context.final_response or UNKNOWN_RESPONSE
-    def _structured_view(self, task: Task) -> StructuredIntent:
-        """Adapt a Task into the legacy StructuredIntent for shared consumers."""
-
-        from reasoning.task_interpreter import task_to_intent_shim
-        return StructuredIntent.from_mapping(task_to_intent_shim(task), source=task.source)
 
     def _bind_previous_output(self, task: Task) -> None:
         """Bind a resolved prior-output reference from the persisted conversation."""

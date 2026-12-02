@@ -255,7 +255,9 @@ class TemporalResolver:
                 # Only skip if the subject is a single word that also appears
                 # in the temporal expression list.
                 if re.match(r"^[a-z]+$", subject):
-                    return TemporalResolution(confidence=0.0)
+                    return TemporalResolution(
+                        confidence=0.0, reference_time=self.reference_time
+                    )
 
         # An open-ended temporal *scope* ("in a row", "of all time") describes how
         # far back the answer must reach. It is resolved before a point-in-time
@@ -287,7 +289,9 @@ class TemporalResolver:
                     completion_state="completed",
                     confidence=0.95,
                 )
-            return TemporalResolution(confidence=0.0)
+            return TemporalResolution(
+                confidence=0.0, reference_time=self.reference_time
+            )
 
         expression = match.group(0)
         relation, default_state = _LOOKUP.get(expression, ("unknown", "any"))

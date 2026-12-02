@@ -52,8 +52,47 @@ class TaskVerifierTests(unittest.TestCase):
             {"application": "Notepad", "characters": 120},
             success=True,
         )
-        # Sent is not proven: the detail must say the control could not be read.
+        # Sent is not proven: the detail must say the control could not be read,
+        # and the outcome must not be reported as verified.
         self.assertIn("could not be read back", outcome.detail)
+        self.assertEqual(outcome.status, "unverified")
+        self.assertFalse(outcome.verified)
+
+    def test_filesystem_write_absent_file_is_a_verification_failure(self):
+        outcome = self.verifier.verify(
+            "filesystem.write", {"path": "a.txt", "exists": False}, success=True
+        )
+        self.assertEqual(outcome.status, "failed")
+        self.assertFalse(outcome.verified)
+
+    def test_filesystem_write_with_existence_and_content_is_verified(self):
+        outcome = self.verifier.verify(
+            "filesystem.write",
+            {"path": "a.txt", "exists": True, "content_verified": True},
+            success=True,
+        )
+        self.assertEqual(outcome.status, "verified")
+        self.assertTrue(outcome.verified)
+
+    def test_filesystem_write_path_only_stays_verified_for_backwards_compat(self):
+        outcome = self.verifier.verify("filesystem.write", {"path": "a.txt"}, success=True)
+        self.assertEqual(outcome.status, "verified")
+
+    def test_create_folder_absent_is_a_verification_failure(self):
+        outcome = self.verifier.verify(
+            "filesystem.create_folder", {"path": "sub", "exists": False}, success=True
+        )
+        self.assertEqual(outcome.status, "failed")
+        self.assertFalse(outcome.verified)
+
+    def test_move_missing_destination_is_a_verification_failure(self):
+        outcome = self.verifier.verify(
+            "filesystem.move",
+            {"source": "a.txt", "destination": "b.txt", "destination_exists": False},
+            success=True,
+        )
+        self.assertEqual(outcome.status, "failed")
+        self.assertFalse(outcome.verified)
 
     def test_observe_window_status_is_verified(self):
         outcome = self.verifier.verify(

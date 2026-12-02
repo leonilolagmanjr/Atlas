@@ -298,9 +298,20 @@ class MultiTurnOutputHandoffTests(unittest.TestCase):
                 ],
             },
         )
+        # The reasoning engine admits a web result only after fetching the page
+        # (a successful search is not evidence), so the fixture must provide the
+        # fetch the live contract requires.
+        fetch = RecordingTool(
+            "web.fetch",
+            {
+                "url": "https://www.feu.edu.ph/",
+                "title": "Far Eastern University",
+                "text": self.research_text,
+            },
+        )
         brain = build_brain(
             lambda **_: "{}",
-            [search, *follow_up_tools],
+            [search, fetch, *follow_up_tools],
             memory_manager=memory,
         )
         response = brain.process("Research FEU.")
@@ -502,13 +513,18 @@ class VerificationIntegrationTests(unittest.TestCase):
         # the planned web.search once and returns an attributed answer, rather
         # than an unprocessed result dump from the executor.
         search = RecordingTool("web.search", {"query": "cars", "results": [{"url": "u"}]})
-        brain = build_brain(lambda **_: "A grounded web answer.", [search])
+        fetch = RecordingTool(
+            "web.fetch", {"url": "u", "title": "cars", "text": "cars are road vehicles"}
+        )
+        brain = build_brain(lambda **_: "A grounded web answer.", [search, fetch])
         out = brain.process("Search the web for cars.")
 
         ctx = brain.last_context
         self.assertEqual(len(search.calls), 1)
         self.assertEqual(search.calls[0]["query"], "cars")
-        self.assertEqual(ctx.selected_tool, "web.search")
+        # The engine admits the result by fetching it, so the selected tool is the
+        # search or the fetch that produced the evidence.
+        self.assertIn(ctx.selected_tool, {"web.search", "web.fetch"})
         self.assertIn("web", ctx.metadata["reasoning_answer"]["provenance"])
         self.assertTrue(out.strip())
 

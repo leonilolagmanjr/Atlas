@@ -61,6 +61,9 @@ from reasoning.semantic_request import (
     OP_UNKNOWN,
     SemanticRequest,
 )
+# The "does the plan already contain a research step?" predicate lives with the
+# research-capability set it tests, in the lower-level evidence policy module.
+from reasoning.evidence_policy import _plan_wants_research
 
 #: The conversation runtime's small-talk vocabulary, reused so the evidence policy
 #: and the turn classifier agree on what a greeting is. Imported lazily (see
@@ -247,6 +250,18 @@ class SemanticUnderstanding:
         # explain/identify request that is not current, ranking, or a live
         # quantity; it needs the final operation, not the field's default.
         reading.operation = _operation_for(task, structure, subject=subject)
+        # A yes/no "did/do/does <subject> <verb> ...?" question asserts that a
+        # specific event or action occurred, so it is a claim to verify, not
+        # stable knowledge, even when it names a past year ("Did the Cavaliers
+        # sweep the Warriors in the 2015 NBA Finals?"). An "is/are <state>" fact
+        # stays stable. A bare pronoun subject ("did this happen?") is anaphoric
+        # and left to the unanchored-event handling.
+        polar_event_claim = bool(
+            structure.question_form
+            and re.match(r"^\s*(?:did|do|does)\b", lower)
+            and subject
+            and not structure.anaphoric
+        )
         reading.stable_knowledge = (
             # A definition is established knowledge by construction, whatever noun
             # it names ("what does \"current\" mean in physics?").
@@ -259,6 +274,7 @@ class SemanticUnderstanding:
                     or reading.ranking
                     or reading.dynamic_quantity
                     or reading.entity_lookup
+                    or polar_event_claim
                 )
                 and reading.operation in {OP_EXPLAIN, OP_IDENTIFY}
             )
@@ -850,21 +866,6 @@ def _evidence_for(
         return EVIDENCE_REQUIRED, notes
 
     return EVIDENCE_UNNECESSARY, notes
-
-
-def _plan_wants_research(task: Task | None) -> bool:
-    """True when the interpreter's own plan already contains a research step.
-
-    This is the signal an action request needs to decide whether external facts are
-    genuinely required. It reads the *plan*, not the inherited
-    ``current_information_required`` flag, because that flag is set by earlier
-    heuristics and would mask the action exemption for a plain local action.
-    """
-
-    if task is None:
-        return False
-    planned = {str(action.capability) for action in (task.actions or []) if action.capability}
-    return bool(planned & {"web.search", "web.research", "web.fetch", "knowledge_search"})
 
 
 def _needs_new_facts(task: Task | None) -> bool:

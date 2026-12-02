@@ -1,31 +1,70 @@
-"""Command-understanding tests for the Atlas NL -> intent -> plan pipeline.
+"""Command-understanding tests for the authoritative Task-IR pipeline.
 
-These tests cover the overhaul requirements directly:
+These tests cover the NL -> Task -> plan requirements directly, using the
+production path (SemanticTaskInterpreter + TaskPlanner):
 
 * Notepad / YouTube natural-language variations
 * Application control phrasings
-* Parameter preservation across the pipeline
+* Parameter preservation across the pipeline (topic / tone / length)
 * Follow-up context
 * Ambiguity handling
-* Tool selection (LLM) constrained to the capability catalog
-* Failure classification and bounded recovery
+* Capability catalog surface
 * Malformed LLM output handling
+
+Assertions are on structured Task/plan fields, not on a legacy intent object.
 """
 
 from __future__ import annotations
 
+import sys
 import unittest
+from pathlib import Path
 
-from models import StructuredIntent
-from planner import Planner
-from reasoning.interpreter import SemanticInterpreter, classify_category
-from reasoning.json_llm import extract_json_object
-from tools.capabilities import render_capability_catalog
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from computer.runtime import register_read_only_tools  # noqa: E402
+from config import COMPUTER_ROOT  # noqa: E402
+from models_task import Task  # noqa: E402
+from reasoning.interpreter import classify_category  # noqa: E402
+from reasoning.json_llm import extract_json_object  # noqa: E402
+from reasoning.task_interpreter import SemanticTaskInterpreter  # noqa: E402
+from reasoning.task_planner import TaskPlanner  # noqa: E402
+from tools.capabilities import CapabilityRegistry, render_capability_catalog  # noqa: E402
+from tools.registry import ToolRegistry  # noqa: E402
 
 
-def interpret(text: str) -> StructuredIntent:
-    # Deterministic interpreter: no network, no model.
-    return SemanticInterpreter(enabled=False).interpret(text)
+def _capabilities() -> CapabilityRegistry:
+    registry = ToolRegistry()
+    register_read_only_tools(registry, root=COMPUTER_ROOT, ask=None)
+    return CapabilityRegistry(registry)
+
+
+_CAPS = _capabilities()
+_INTERPRETER = SemanticTaskInterpreter(
+    ask=None, capabilities=_CAPS, capability_catalog=_CAPS.render_catalog()
+)
+_PLANNER = TaskPlanner(capabilities=_CAPS)
+
+
+def interpret(text: str, *, context=None):
+    """Deterministic Task-IR interpretation: no network, no model."""
+    return _INTERPRETER.interpret(text, context=context)
+
+
+def plan(text: str):
+    task = interpret(text)
+    return task, _PLANNER.create_plan(task, user_question=text)
+
+
+def tools(decision) -> list[str]:
+    return [step.metadata.get("tool") for step in decision.plan.steps]
+
+
+def params(decision, tool: str) -> dict:
+    for step in decision.plan.steps:
+        if step.metadata.get("tool") == tool:
+            return step.metadata.get("parameters") or {}
+    return {}
 
 
 class NotepadVariationTests(unittest.TestCase):
@@ -43,46 +82,33 @@ class NotepadVariationTests(unittest.TestCase):
     def test_all_notepad_requests_share_task_family(self):
         for text in self.CASES:
             with self.subTest(text=text):
-                intent = interpret(text)
-                self.assertEqual(intent.intent, "write_content")
-                self.assertEqual(intent.destination.casefold(), "notepad")
+                task = interpret(text)
+                self.assertEqual(task.goal, "create_content", text)
+                self.assertEqual(task.entities.get("content_type"), "poem", text)
+                self.assertEqual(
+                    (task.entities.get("destination") or "").casefold(), "notepad", text
+                )
 
     def test_open_notepad_and_write_still_targets_notepad(self):
-        intent = interpret("open notepad and write a poem about cars")
-        self.assertEqual(intent.destination.casefold(), "notepad")
-        self.assertEqual(intent.content_type, "poem")
-        self.assertEqual(intent.topic, "cars")
+        task = interpret("open notepad and write a poem about cars")
+        self.assertEqual((task.entities.get("destination") or "").casefold(), "notepad")
+        self.assertEqual(task.entities.get("content_type"), "poem")
+        self.assertEqual(task.entities.get("topic"), "cars")
 
     def test_parameters_are_preserved_per_request(self):
         expectations = {
-            "create a poem in notepad": (None, None, None),
+            # With no "about" subject, Task-IR keeps the request phrase as the topic.
+            "create a poem in notepad": ("create a poem", None, None),
             "create a poem about cars in notepad": ("cars", None, None),
             "create a funny poem about cars in notepad": ("cars", "funny", None),
             "write a short poem about racing cars in notepad": ("racing cars", None, "short"),
         }
         for text, (topic, tone, length) in expectations.items():
             with self.subTest(text=text):
-                intent = interpret(text)
-                self.assertEqual(intent.topic, topic)
-                self.assertEqual(intent.tone, tone)
-                self.assertEqual(intent.length, length)
-
-    def test_style_modifier_is_captured_by_llm_shape(self):
-        # The deterministic draft keeps topic; style arrives from the LLM and
-        # must survive validation unchanged.
-        intent = StructuredIntent.from_mapping(
-            {
-                "intent": "write_content",
-                "action": "create",
-                "content_type": "poem",
-                "topic": "cars",
-                "style": "futuristic",
-                "destination": "notepad",
-                "confidence": 0.9,
-            }
-        )
-        self.assertEqual(intent.style, "futuristic")
-        self.assertEqual(intent.topic, "cars")
+                task = interpret(text)
+                self.assertEqual(task.entities.get("topic"), topic)
+                self.assertEqual(task.entities.get("tone"), tone)
+                self.assertEqual(task.entities.get("length"), length)
 
 
 class YouTubeVariationTests(unittest.TestCase):
@@ -96,35 +122,36 @@ class YouTubeVariationTests(unittest.TestCase):
         "find recent videos about AI",
     ]
 
-    def test_all_youtube_requests_classify_as_web_search(self):
+    def test_all_youtube_requests_are_web_searches_on_youtube(self):
         for text in self.CASES:
             with self.subTest(text=text):
-                intent = interpret(text)
-                self.assertEqual(intent.intent, "search")
-                self.assertEqual(intent.target, "youtube")
-                self.assertEqual(classify_category(intent, text), "WEB_SEARCH")
+                task = interpret(text)
+                self.assertEqual(task.goal, "search_web", text)
+                generate = params(plan(text)[1], "web.search")
+                self.assertEqual((generate.get("site") or "").casefold(), "youtube", text)
 
     def test_query_is_cleaned_of_site_and_sort_words(self):
-        intent = interpret("search youtube for mrbeast videos")
-        self.assertEqual(intent.query, "mrbeast")
+        query = params(plan("search youtube for mrbeast videos")[1], "web.search")["query"]
+        self.assertNotIn("youtube", query.casefold())
+        self.assertIn("mrbeast", query.casefold())
 
     def test_query_keeps_topic_without_boilerplate(self):
-        intent = interpret("search youtube for videos about cars")
-        self.assertNotIn("youtube", (intent.query or "").casefold())
-        self.assertIn("cars", (intent.query or "").casefold())
+        query = params(plan("search youtube for videos about cars")[1], "web.search")["query"]
+        self.assertNotIn("youtube", query.casefold())
+        self.assertIn("cars", query.casefold())
 
     def test_sort_is_extracted(self):
-        self.assertEqual(interpret("show me mrbeast's latest videos").sort, "latest")
-        self.assertEqual(interpret("find popular mrbeast videos on youtube").sort, "popular")
+        latest = params(plan("show me mrbeast's latest videos")[1], "web.search")
+        popular = params(plan("find popular mrbeast videos on youtube")[1], "web.search")
+        self.assertEqual(latest.get("sort"), "latest")
+        self.assertEqual(popular.get("sort"), "popular")
 
     def test_search_plan_passes_cleaned_query_and_site(self):
-        structured = interpret("find mrbeast videos on youtube")
-        decision = Planner().create_plan("find mrbeast videos on youtube", structured=structured)
-        params = decision.plan.steps[0].metadata["parameters"]
-
+        decision = plan("find mrbeast videos on youtube")[1]
+        search = params(decision, "web.search")
         self.assertEqual(decision.plan.steps[0].metadata["tool"], "web.search")
-        self.assertEqual(params["site"], "youtube")
-        self.assertNotIn("youtube", params["query"].casefold())
+        self.assertEqual((search.get("site") or "").casefold(), "youtube")
+        self.assertNotIn("youtube", search["query"].casefold())
 
 
 class ApplicationControlTests(unittest.TestCase):
@@ -140,132 +167,82 @@ class ApplicationControlTests(unittest.TestCase):
     def test_each_application_phrase_targets_the_right_app(self):
         for text, expected in self.CASES.items():
             with self.subTest(text=text):
-                intent = interpret(text)
-                self.assertEqual(intent.intent, "open_application")
-                self.assertEqual(intent.destination.casefold(), expected)
+                task = interpret(text)
+                self.assertEqual(task.goal, "open_application", text)
+                self.assertEqual(
+                    (task.entities.get("application") or "").casefold(), expected, text
+                )
 
     def test_launch_plan_uses_named_application_capability(self):
-        structured = interpret("open notepad")
-        decision = Planner().create_plan("open notepad", structured=structured)
+        decision = plan("open notepad")[1]
         step = decision.plan.steps[0]
-
         self.assertEqual(step.metadata["tool"], "applications.launch_named")
-        self.assertEqual(step.metadata["parameters"]["application"].casefold(), "notepad")
+        self.assertEqual(
+            step.metadata["parameters"]["application"].casefold(), "notepad"
+        )
 
 
 class ParameterPreservationTests(unittest.TestCase):
-    """Modifiers must survive classifier -> planner -> executor arguments."""
+    """Modifiers must survive interpreter -> planner -> executor arguments."""
 
     def test_topic_and_tone_reach_the_generation_step(self):
-        structured = interpret("create a short funny poem about racing cars in notepad")
-        decision = Planner().create_plan("create a short funny poem about racing cars in notepad", structured=structured)
-        params = decision.plan.steps[0].metadata["parameters"]
-
-        self.assertEqual(params["content_type"], "poem")
-        self.assertEqual(params["topic"], "racing cars")
-        self.assertEqual(params["tone"], "funny")
-        self.assertEqual(params["length"], "short")
+        decision = plan("create a short funny poem about racing cars in notepad")[1]
+        generate = params(decision, "content.generate")
+        self.assertEqual(generate["content_type"], "poem")
+        self.assertEqual(generate["topic"], "racing cars")
+        self.assertEqual(generate["tone"], "funny")
+        self.assertEqual(generate["length"], "short")
 
     def test_destination_reaches_the_write_step(self):
-        structured = interpret("create a funny poem about cars in notepad")
-        decision = Planner().create_plan("create a funny poem about cars in notepad", structured=structured)
-        write_step = decision.plan.steps[-1]
-
-        self.assertEqual(write_step.metadata["tool"], "applications.write_text")
-        self.assertEqual(write_step.metadata["parameters"]["application"].casefold(), "notepad")
+        decision = plan("create a funny poem about cars in notepad")[1]
+        write = params(decision, "applications.write_text")
+        self.assertEqual(write["application"].casefold(), "notepad")
         # The write step consumes generated content by reference, not a literal.
-        self.assertEqual(write_step.metadata["parameters"]["text"], "$generated_text")
+        self.assertTrue(str(write["text"]).startswith("$"))
 
 
 class FollowUpContextTests(unittest.TestCase):
     def test_followup_inherits_destination_and_content_type(self):
-        interpreter = SemanticInterpreter(enabled=False)
-        first = interpreter.interpret("open notepad")
-        # A later turn that only adds modifiers must inherit prior context.
-        follow_up = interpreter.interpret("make it funny about cars", context=first)
-
-        self.assertIn(follow_up.tone, {None, "funny"})
-        self.assertIn(follow_up.topic, {None, "cars"})
-
-    def test_merged_intent_keeps_destination_when_followup_only_sets_topic(self):
-        base = StructuredIntent(
-            intent="write_content",
-            content_type="poem",
-            destination="notepad",
-            confidence=0.9,
+        first = interpret("open notepad")
+        follow_up = interpret("make it funny about cars", context=first)
+        self.assertEqual(
+            (follow_up.entities.get("destination") or "").casefold(), "notepad"
         )
-        follow_up = StructuredIntent(intent="write_content", topic="cars", tone="funny", confidence=0.8)
-        merged = base.merged_with(follow_up)
-
-        self.assertEqual(merged.destination, "notepad")
-        self.assertEqual(merged.content_type, "poem")
-        self.assertEqual(merged.topic, "cars")
-        self.assertEqual(merged.tone, "funny")
-
-    def test_followup_search_filter_keeps_target(self):
-        base = StructuredIntent(intent="search", target="youtube", query="mrbeast", confidence=0.9)
-        follow_up = StructuredIntent(intent="search", sort="latest", confidence=0.8)
-        merged = base.merged_with(follow_up)
-
-        self.assertEqual(merged.target, "youtube")
-        self.assertEqual(merged.query, "mrbeast")
-        self.assertEqual(merged.sort, "latest")
+        self.assertEqual(follow_up.entities.get("tone"), "funny")
+        self.assertEqual(follow_up.entities.get("topic"), "cars")
 
 
 class AmbiguityTests(unittest.TestCase):
     def test_unresolved_pronoun_target_requests_clarification(self):
-        intent = interpret("open it and write something about cars")
-
-        self.assertTrue(intent.needs_clarification)
-        self.assertIsNotNone(intent.clarification_question)
+        task = interpret("open it and write something about cars")
+        self.assertTrue(task.needs_clarification)
+        self.assertTrue(task.clarification_question)
 
     def test_clear_request_does_not_request_clarification(self):
-        intent = interpret("create a poem about cars in notepad")
-
-        self.assertFalse(intent.needs_clarification)
+        self.assertFalse(interpret("create a poem about cars in notepad").needs_clarification)
 
     def test_clarification_is_not_triggered_for_plain_app_launch(self):
         self.assertFalse(interpret("open notepad").needs_clarification)
 
 
+class ClassifyCategoryTests(unittest.TestCase):
+    """The live coarse-category helper still maps a structured view correctly."""
+
+    def test_search_category_for_a_youtube_search(self):
+        task = Task(task_type="search", entities={"site": "youtube"})
+        self.assertEqual(classify_category(task, "search youtube for mrbeast"), "WEB_SEARCH")
+
+
 class CapabilityCatalogTests(unittest.TestCase):
     def test_catalog_only_exposes_plannable_capabilities(self):
-        from tools import ExecutionMode, PermissionEngine, ToolRegistry, ToolRouter
-        from computer.runtime import register_read_only_tools
-        registry = ToolRegistry()
-        register_read_only_tools(registry)
-        catalog = render_capability_catalog(registry)
+        catalog = render_capability_catalog(_CAPS._registry)
 
         self.assertIn("content.generate", catalog)
         self.assertIn("applications.write_text", catalog)
         self.assertIn("web.search", catalog)
-        # High-level filesystem capabilities are now part of the plannable
-        # surface (a task like "create a folder on my desktop" needs them),
-        # while low-level admin backends remain invisible to the LLM.
         self.assertIn("filesystem.create_folder", catalog)
         self.assertNotIn("powershell.execute", catalog)
         self.assertNotIn("processes.list", catalog)
-
-
-class PlannerLLMSelectionTests(unittest.TestCase):
-    def test_llm_plan_is_rejected_when_it_invents_a_capability(self):
-        def fake_ask(**_kwargs):
-            return '{"steps":[{"capability":"windows.delete_everything","arguments":{}}],"confidence":0.9}'
-
-        planner = Planner(ask=fake_ask)
-        structured = interpret("do something unusual")
-        self.assertIsNone(planner.plan_with_llm("do something unusual", structured))
-
-    def test_llm_plan_is_accepted_for_catalog_capabilities(self):
-        def fake_ask(**_kwargs):
-            return '{"steps":[{"capability":"web.search","arguments":{"query":"cars"}}],"confidence":0.9}'
-
-        planner = Planner(ask=fake_ask)
-        structured = StructuredIntent(intent="search", query="cars", confidence=0.8)
-        decision = planner.plan_with_llm("search for cars", structured)
-
-        self.assertIsNotNone(decision)
-        self.assertEqual(decision.plan.steps[0].metadata["tool"], "web.search")
 
 
 class MalformedLLMOutputTests(unittest.TestCase):
@@ -281,11 +258,12 @@ class MalformedLLMOutputTests(unittest.TestCase):
         self.assertIsNone(extract_json_object("I cannot do that."))
 
     def test_from_mapping_clamps_confidence_and_drops_bad_types(self):
-        intent = StructuredIntent.from_mapping(
-            {"intent": "search", "query": "cars", "confidence": 5, "filters": "not-a-list"}
+        task = Task.from_mapping(
+            {"goal": "search_web", "confidence": 5, "entities": "not-a-dict"},
+            prompt="search for cars",
         )
-        self.assertEqual(intent.confidence, 1.0)
-        self.assertEqual(intent.filters, ["not-a-list"])
+        self.assertEqual(task.confidence, 1.0)
+        self.assertEqual(task.entities, {})
 
 
 if __name__ == "__main__":

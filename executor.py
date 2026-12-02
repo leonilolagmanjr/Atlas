@@ -393,6 +393,19 @@ class Executor:
         )
         step.result = result
         step.metadata["tool_status"] = result.status
+        # Carry the tool's retry-safety contract onto the step so recovery can
+        # refuse to repeat a non-idempotent action after an uncertain outcome.
+        result_metadata = result.metadata or {}
+        step.metadata["retry_safe"] = bool(result_metadata.get("retry_safe", True))
+        if result.status in {"timeout", "busy"}:
+            # The call was bounded but the underlying operation may still be
+            # running (timeout) or a prior invocation is still active (busy):
+            # its effect is unknown, never assumed to have failed.
+            step.metadata["uncertain"] = True
+            context.warnings.append(
+                f"{tool_name} did not complete normally ({result.status}); "
+                "its outcome is uncertain."
+            )
 
         if result.status == "confirmation_required":
             context.permissions.append(result.metadata)
@@ -441,6 +454,10 @@ class Executor:
         self._capture_produced_output(step, result.output, context)
         # Observation/verification: record honest evidence for this action.
         outcome = self._record_verification(context, tool_name, result.output)
+        if outcome.status == "unverified" and not step.metadata.get("retry_safe", True):
+            # The effect could not be observed for a non-idempotent action: the
+            # outcome is unknown, so recovery must not repeat it blindly.
+            step.metadata["uncertain"] = True
         
         # Create structured observation and update working state
         action_id = step.metadata.get("action_id") or step.id

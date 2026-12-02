@@ -11,8 +11,10 @@ repository root.
 | `atlas.py`, `cli.py` | Startup, indexing init, chat loop, session and approval commands |
 | `brain.py` | Request lifecycle, interpretation/validation, reasoning integration, action delegation, cancellation + live-event hooks |
 | `api.py` | Local FastAPI adapter: task, conversation, memory, streaming (SSE), cancellation endpoints |
-| `executor.py` | Sequential execution, output publication, observations, per-step cancellation, recovery |
-| `planner.py`, `intent_classifier.py`, `reasoning/interpreter.py` | Retained legacy/compatibility paths, not the primary Task IR boundary (see debt notes) |
+| `executor.py` | Sequential execution, output publication, observations, per-step cancellation, bounded recovery, and honest completion verification (filesystem effects confirmed on disk; timed-out steps marked uncertain) |
+| `tools/router.py` | Permission-gated dispatch with a bounded per-tool timeout (`TOOL_TIMEOUT_SECONDS` / `TOOL_TIMEOUT_OVERRIDES`); a timed-out synchronous tool keeps running in the background and yields a distinguishable `timeout` result; a capability still running is tracked so a concurrent second call is refused (`busy`) and background workers are capped (`MAX_BACKGROUND_TOOL_WORKERS`) |
+| `reasoning/recovery.py` | Bounded, argument-only recovery; refuses to repeat an action that is `uncertain` and not `retry_safe` |
+| `planner.py`, `reasoning/interpreter.py` | `Planner.create_plan` informational fallback (`intent="UNKNOWN"`); `reasoning/interpreter.py` live `classify_category`, which now takes the Task-IR `Task` directly (legacy `SemanticInterpreter` and `StructuredIntent` removed) |
 
 ## Conversation and memory
 

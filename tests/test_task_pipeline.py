@@ -410,9 +410,12 @@ class VerificationTests(unittest.TestCase):
         outcome = self.verifier.verify("applications.launch_named", {"pid": 10}, True)
         self.assertTrue(outcome.verified)
 
-    def test_write_text_is_verified_by_character_count(self):
+    def test_write_text_without_read_back_is_not_verified(self):
+        # A character count proves delivery was requested, not that the text
+        # landed: without a read-back the outcome is honestly unverified.
         outcome = self.verifier.verify("applications.write_text", {"characters": 5}, True)
-        self.assertTrue(outcome.verified)
+        self.assertFalse(outcome.verified)
+        self.assertEqual(outcome.status, "unverified")
 
     def test_empty_search_is_unverified(self):
         outcome = self.verifier.verify("web.search", {"results": []}, True)

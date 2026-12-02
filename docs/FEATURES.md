@@ -33,6 +33,8 @@ Classifications used here:
 | Semantic Task interpretation (natural language -> Task IR) with deterministic fast paths | Implemented and verified |
 | Intent Engine 2.0 (goal / outcome / capability understanding, two-pass critique) | Implemented and verified |
 | Semantic topic decomposition and query normalization (never leaks instruction words into tools) | Implemented and verified |
+| Intent operation vs. topic separation (a search word inside a topic — "a poem about **search** engines" — does not select a web capability; the leading verb governs) | Implemented and verified |
+| Evidence routing by claim type (stable concept → none; indirect "find out" → preferred; current / event-result / ranking / yes-no factual claim → required) | Implemented and verified |
 | Bounded query-normalization recovery on empty retrieval | Implemented and verified |
 | Source selection and ordered source plans | Implemented and verified |
 | Evidence gating / sufficiency policy | Implemented but partially verified |
@@ -46,11 +48,13 @@ Classifications used here:
 | --- | --- |
 | `ToolRegistry` / `CapabilityRegistry` (registry-derived descriptors) | Implemented and verified |
 | Bounded filesystem list/read/metadata/search/search_content | Implemented and verified |
-| Root-bounded filesystem write/create_folder/move/copy (permission-gated) | Implemented and verified |
+| Root-bounded filesystem write/create_folder/move/copy (permission-gated, verified on disk: existence + read-back content match) | Implemented and verified |
 | Application list / launch / launch_named / write_text | Implemented but partially verified |
 | Read-only Windows process/system/application inspection; validated PowerShell inspection | Implemented but partially verified |
 | Dependency-ordered plans, named output references, approval pause/resume, bounded recovery | Implemented and verified |
-| Verification (verified / unverified / failed) and bounded recovery | Implemented but partially verified |
+| Bounded per-tool execution timeout (`TOOL_TIMEOUT_SECONDS`, per-capability overrides); timed-out synchronous tools keep running in the background (not stopped) | Implemented and verified |
+| Idempotency-safe recovery (`ToolMetadata.retry_safe`): an uncertain non-idempotent action (timed-out/unobservable write, launch) is never blindly repeated | Implemented and verified |
+| Verification (verified / unverified / failed) and bounded recovery; filesystem effects confirmed by an independent on-disk check, application/UI effects only when read back | Implemented but partially verified |
 | `filesystem.delete` | Removed (deliberately absent; a delete request is reported as a limitation) |
 
 ## Local computer vision ("Eyes")
@@ -87,6 +91,35 @@ Classifications used here:
 Generic software installation / package management, controlled downloads, browser automation
 APIs (Selenium/Playwright/cloud computer-use), voice, durable resumable execution, and a
 `filesystem.delete` capability. Experience memory does not train the model or modify source.
+
+## Live integration status (this revision)
+
+Verified against real local services on this machine (not mocks):
+
+- **Filesystem (live, in default suite):** create/write/read-back/overwrite/folder/
+  copy/move/missing-source/root-escape — `tests/test_live_filesystem_integration.py`.
+- **Ollama (live, gated):** configured `qwen2.5:7b` returns text —
+  `tests/test_live_integration.py` (`ATLAS_LIVE_INTEGRATION=1`).
+- **Web (live, gated):** `web.search` returns attributed results (a provider 429 was
+  handled gracefully); `web.fetch` returns page text with provenance.
+- **Windows GUI launch / text entry:** **not verified live here** (would interfere
+  with the interactive desktop); executable resolution is unit-tested, and the
+  read-back path is exercised only with fakes. Remains manual-only.
+
+## Execution reliability limitations
+
+- A per-tool timeout bounds the *wait*, not the operation: a synchronous tool that
+  exceeds `TOOL_TIMEOUT_SECONDS` keeps running in the background (its result is
+  discarded) and cannot be forcibly interrupted.
+- Bounded recovery never repeats identical arguments and refuses to repeat an
+  uncertain non-idempotent action (`retry_safe=False`), but it cannot prove
+  exactly-once execution; an operation whose outcome is unknown is reported as
+  uncertain.
+- Tools that cannot read back their effect (some UI writes, visual clicks) are
+  reported `unverified`, never `verified`; Atlas does not claim an effect it did
+  not observe.
+- `powershell.execute` is read-only/validated and has its own inner timeout; it is
+  not independently interrupted by the router timeout.
 
 ## Planned
 

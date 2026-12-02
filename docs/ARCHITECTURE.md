@@ -59,13 +59,39 @@ VLM proposes targets; Atlas validates coordinates against the current observatio
 routes every consequential action through the permission gate. See
 [evidence_reliability_diagnosis.md](evidence_reliability_diagnosis.md).
 
+## Execution reliability and verification
+
+The Executor runs steps sequentially and records, per step, a real `Observation`
+and a `VerificationOutcome` (`verified` / `unverified` / `failed`). A step is
+`COMPLETED` only when the tool succeeded; a `failed` verification fails the step
+(so bounded recovery may retry) while an `unverified` outcome is surfaced
+honestly and never upgraded to success. Filesystem effects are confirmed by an
+independent on-disk check (existence + read-back content match); application/UI
+effects are `verified` only when the tool reads the effect back, otherwise
+`unverified`. Each tool call is bounded by `TOOL_TIMEOUT_SECONDS`
+(per-capability overrides in `TOOL_TIMEOUT_OVERRIDES`); a timed-out synchronous
+tool keeps running in the background (it is not forcibly stopped) and its result
+is discarded, so the step is `uncertain`, never `COMPLETED`. Recovery refuses to
+repeat an action that is both `uncertain` and not `retry_safe` (a `ToolMetadata`
+contract), so a write that may have landed is not duplicated. A capability whose
+timed-out call is still running is tracked: a second call to it is refused
+(`busy`) rather than overlapping, and background workers are capped by
+`MAX_BACKGROUND_TOOL_WORKERS` so repeated timeouts cannot accumulate threads.
+Cancellation is cooperative (checked before each step and each recovery attempt)
+and does not interrupt a tool already inside a blocking call. See
+[SYSTEM_FLOW.md](SYSTEM_FLOW.md) and [FEATURES.md](FEATURES.md) limitations.
+
 ## Known architectural debt
 
 Verified by audit (see [CHANGELOG.md](CHANGELOG.md)):
 
-- `reasoning/interpreter.py` `SemanticInterpreter` is dead at runtime (only `classify_category`
-  is imported by `brain.py`); the class is exercised only by tests.
-- `intent_classifier.IntentClassifier` and `Planner.plan_with_llm` have no runtime callers.
+- `reasoning/interpreter.py` `SemanticInterpreter` was removed on 2026-12-02; only the live
+  `classify_category` remains, and it now consumes the Task-IR `Task` directly. `StructuredIntent`
+  and `brain._structured_view` were removed entirely — the Task-IR `Task` is the sole intent and
+  planning representation; `ExecutionContext.intent_category` is a plain diagnostic string.
+- `intent_classifier.IntentClassifier`, `Planner.plan_with_llm`, and
+  `Planner.create_plan(structured=...)` were removed on 2026-12-02 (test-only, no runtime
+  callers); their tests were migrated to the Task-IR path.
 - `Planner._plan_legacy` is reachable only for the no-action informational path; most of its
   intent branches are unreachable because the Task path always passes `intent="UNKNOWN"`.
 - Two evidence-sufficiency authorities run in one request (`EvidenceManager.sufficient_for`

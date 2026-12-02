@@ -3,6 +3,286 @@
 Record of meaningful completed changes. Newest first. Each entry: date, summary, affected
 components, user-visible impact, and verification performed. Proposed work is not recorded here.
 
+## 2026-12-02 — Phase 8: live integration & background-operation safety
+
+**Summary.** Validated the existing integrations against real local services and
+closed the Phase 7 background-operation gap. No new execution architecture.
+
+**Concurrency/timeout safety (fixed).**
+- `ToolRouter` now tracks capabilities whose timed-out call may still be running.
+  A second call to the same capability while the first is still active is refused
+  with a distinguishable `busy` result (never run concurrently), and the total
+  number of in-flight background workers is capped by
+  `config.MAX_BACKGROUND_TOOL_WORKERS` (default 8) to prevent thread
+  accumulation. The Executor marks a `busy`/`timeout` step `uncertain` and never
+  `COMPLETED`; recovery still refuses to repeat an uncertain non-idempotent
+  action. Timed-out synchronous tools are still not forcibly stopped (documented).
+
+**Live integration results (real services, this machine).**
+- Filesystem: 6 live tests against a real temp directory pass — write + read-back
+  content match, overwrite, folder + nested write, copy, move, missing source,
+  and root escape rejection (`tests/test_live_filesystem_integration.py`).
+- Ollama: live inference with the configured `qwen2.5:7b` returns text
+  (`tests/test_live_integration.py`, gated by `ATLAS_LIVE_INTEGRATION=1`).
+- Web: live `web.search` returns attributed results (one provider returned HTTP
+  429, handled gracefully) and `web.fetch` returns page text with provenance.
+- Windows GUI launch / text entry: **not run** here (would interfere with the
+  interactive desktop); remains manual-only. Executable resolution is unit-tested.
+
+**User-visible impact.** Repeated timeouts no longer spawn overlapping or
+unbounded background calls; uncertain outcomes stay uncertain.
+
+**Verification.** `unittest discover -s tests`: 1082 ran, 0 failed, 4 skipped
+(1 Windows symlink privilege + 3 live tests gated off by default). Live tests run
+separately with `ATLAS_LIVE_INTEGRATION=1`: 3 ran, 0 failed. Frontend unchanged.
+
+## 2026-12-02 — Phase 7: bounded tool timeouts & idempotency-safe recovery
+
+**Summary.** Added a bounded per-tool execution timeout and stopped recovery from
+blindly repeating a non-idempotent action after an uncertain outcome. No new
+execution engine or recovery framework; changes are confined to the router,
+executor, recovery, tool metadata, and config.
+
+**Timeout implementation.**
+- `config.TOOL_TIMEOUT_SECONDS` (default 30s, 0 disables) and
+  `config.TOOL_TIMEOUT_OVERRIDES` (per-capability seconds).
+- `ToolRouter.execute` runs a synchronous tool on a short-lived daemon thread and
+  waits at most the timeout. On expiry it returns a distinguishable
+  `status="timeout"` `ToolResult` (`metadata.timeout=True`). The underlying call
+  is **not** forcibly stopped — it keeps running in the background and its result
+  is discarded. In-flight threads are bounded by the plan's step count and the
+  recovery cap, not unbounded.
+- The Executor marks a timed-out step `uncertain`, fails the step (never
+  `COMPLETED`), and surfaces the timeout through the normal failure path;
+  `classify_failure` already maps "timed out" to the recoverable `timeout`
+  category.
+
+**Idempotency-safe recovery.**
+- `ToolMetadata.retry_safe` (default True) expresses retry safety as a contract.
+  Set `retry_safe=False` on the non-idempotent tools: `applications.write_text`,
+  `applications.launch`, `applications.launch_named`.
+- The Executor copies the tool's `retry_safe` onto the step and marks the step
+  `uncertain` on a timeout or on an `unverified` write_text (no read-back).
+- `RecoveryManager.attempt_recovery` refuses to retry when the step is both
+  `uncertain` and not `retry_safe`, so a write that may have landed is not
+  repeated. A **confirmed** failure (read-back says the text is absent) is not
+  uncertain and still uses the bounded delivery fallback.
+
+**Retry-safety audit (unchanged, documented).** `filesystem.write` (overwrite),
+`create_folder`, `copy`, `web.search`/`web.fetch`, `content.generate` are
+retry-safe; `filesystem.move` is conditionally safe (a retry after the move just
+fails harmlessly); `powershell.execute` is read-only/validated with its own
+timeout. No behavior changed for these.
+
+**User-visible impact.** A slow tool no longer blocks indefinitely; a timed-out or
+unobservable write is reported as uncertain and is not duplicated.
+
+**Verification.** `unittest discover -s tests`: 1071 ran, 0 failed, 1 skipped (the
+Windows symlink-privilege test, unrelated). Frontend unchanged.
+
+## 2026-12-02 — Phase 6: execution verification & honest reporting
+
+**Summary.** Tightened the existing execution pipeline so a tool call is not
+reported as success without real evidence. No new execution engine, tools, or
+dependencies; changes are confined to the filesystem tools and the verifier.
+
+**Reliability problems found & fixed.**
+- **Shallow filesystem verification (fixed).** `TaskVerifier` marked
+  `filesystem.write` / `create_folder` / `move` / `copy` "verified" whenever the
+  tool's own output contained a `path`/`destination` — it merely repeated the
+  tool's success reply. The real tools now verify the effect on disk after the
+  operation (file exists and read-back content matches; folder is a directory;
+  destination exists) and return a recoverable failure when it does not. The
+  verifier honours that explicit evidence (`exists` / `destination_exists` /
+  `content_verified`) and reports `failed` when the tool says the artifact is
+  absent, while staying backward-compatible for callers that supply only a path.
+- **`applications.write_text` overclaiming (fixed).** When the control could not
+  be read back, the verifier reported `verified` on the strength of a character
+  count. It now reports `unverified` (delivery requested, effect not observed),
+  matching the tool's own `verification="unconfirmed"` and the user-facing text.
+
+**Documented, not changed (no safe in-scope fix).**
+- No per-tool execution timeout: a blocking model/tool call is only preempted at
+  the next cooperative cancellation check.
+- Bounded recovery may retry `applications.write_text` with a different delivery
+  mode; if the first attempt actually landed but read-back failed, a retry can
+  duplicate the typed text. Recovery is argument-bounded and never identical, but
+  it is not idempotency-safe for this external effect.
+- `ExecutionContext.to_dict()` is not JSON-safe for `set` metadata
+  (`approved_tools`/`approved_signatures`); the API persists only selected fields,
+  so this is latent, not live. `metadata["task_object"]` is a `Task` dataclass and
+  serializes cleanly with no circular reference.
+
+**User-visible impact.** Filesystem writes and application writes are now reported
+honestly: verified only with real evidence, otherwise unverified/failed.
+
+**Verification.** `unittest discover -s tests`: 1060 ran, 0 failed, 1 skipped (the
+Windows symlink-privilege test, unrelated). Frontend unchanged (no rebuild needed).
+
+## 2026-12-02 — StructuredIntent fully removed (Task-IR is sole representation)
+
+**Summary.** Completed the retirement started earlier today: the legacy `StructuredIntent` type
+and its last consumers are gone. The Task-IR `Task` is now the only intent/planning
+representation end-to-end.
+
+**Affected components & changes.**
+- `models.py`: removed the `StructuredIntent` dataclass, `INTENT_TEXT_FIELDS`, and
+  `ExecutionContext.structured_intent`. `ExecutionContext.intent_category` remains as a plain
+  diagnostic string.
+- `brain.py`: removed `_active_intent` and `_structured_view`; `context.intent` is set from
+  `task.task_type`, and `context.intent_category = classify_category(task, user_input)`;
+  `trace.record_intent(task)` records the Task.
+- `reasoning/interpreter.py`: `classify_category` now takes a `Task` and reads `goal`/`entities`.
+- `reasoning/diagnostics.py`: `record_intent` records the Task's `goal`/`task_type`/`entities`.
+- `reasoning/recovery.py`: reads the Task from `context.metadata["task_object"]`.
+- `reasoning/task_interpreter.py` + `reasoning/__init__.py`: removed `task_to_intent_shim` and its
+  exports.
+- Tests: `test_command_understanding.py` and `test_recovery_and_validation.py` migrated off
+  `StructuredIntent` (the `from_mapping` clamp test now targets `Task.from_mapping`).
+
+**User-visible impact.** None. No production behavior changed; the removed code was a derived
+diagnostic view with no planning role.
+
+**Verification.** `unittest discover -s tests`: 1052 ran, 0 failed, 1 skipped (the Windows
+symlink-privilege test, unrelated). `npm --prefix frontend run build`: success.
+
+## 2026-12-02 — Task-IR migration & legacy StructuredIntent retirement
+
+**Summary.** Retired the legacy `StructuredIntent` interpretation/planning path. Task-IR
+(`SemanticTaskInterpreter` → `TaskValidator` → `TaskPlanner` → `Executor`) is now the sole
+authoritative intent and planning representation.
+
+**Affected components & changes.**
+- Removed the `SemanticInterpreter` class from `reasoning/interpreter.py` (dead at runtime); the
+  module now keeps only the live `classify_category`. Updated `reasoning/__init__.py` exports.
+- Removed `Planner.create_plan(structured=...)` and the `_plan_structured`/`_plan_search`/
+  `_plan_content`/`_plan_launch` methods, plus now-unused imports/constants. `Planner.create_plan`
+  (coarse `intent=`) is retained as the production informational fallback.
+- Migrated `tests/test_command_understanding.py` and `test_text_entry.py`'s structured test to
+  the Task-IR path. Behavioral guarantees preserved and verified against Task-IR output: tone /
+  length / topic reach `content.generate`; YouTube requests produce `web.search` with
+  `site=youtube` and a cleaned query; application phrases produce `applications.launch_named`;
+  follow-up turns inherit destination/content-type; unresolved pronouns set `needs_clarification`.
+- Retained `StructuredIntent` and `brain._structured_view`: `StructuredIntent` is now only the
+  input type of the live `classify_category` (a derived diagnostic view), not a planning path.
+
+**User-visible impact.** None. No production behavior changed; the removed code was unreachable.
+
+**Verification.** `unittest discover -s tests`: 1052 ran, 0 failed, 1 skipped (was 1054; net −2
+from removed legacy tests, with equivalent Task-IR coverage added). The skip is the
+Windows-symlink-privilege test, unrelated to planning.
+
+## 2026-12-02 — Planning pipeline consolidation
+
+**Summary.** Removed two of the three obsolete, test-only planning components; retained the
+third with a documented reason. One authoritative planning path remains: Task-IR interpreter →
+validator → `TaskPlanner` → executor, with `Planner.create_plan` as the informational fallback.
+
+**Affected components & changes.**
+- Removed `intent_classifier.py` (`IntentClassifier`) — a 338-line rule-based keyword router
+  imported only by tests. The runtime never calls it; `TaskPlanner` always invokes the legacy
+  planner with `intent="UNKNOWN"`, so its intent-specific branches were unreachable in
+  production. Its shallow single-label tests were removed; the sibling `Planner`/tool tests in
+  the same files still cover the planning behavior.
+- Removed `Planner.plan_with_llm` — a dead LLM planning method with no runtime caller (the
+  capability-catalog safety it enforced is applied by `TaskPlanner`/`TaskValidator`). Removed
+  its two tests and the now-unused imports (`json`, `Optional`, `ENABLE_LLM_INTERPRETATION`,
+  `safe_reasoning_call`, `PLANNABLE_CAPABILITIES`, `render_capability_catalog`).
+- Retained `reasoning/interpreter.py` `SemanticInterpreter` class — dead at runtime (only
+  `classify_category` is used by `brain.py`), but `tests/test_command_understanding.py` still
+  validates the legacy `StructuredIntent` pipeline's detailed parameter-preservation behavior
+  (tone/length/style, YouTube query cleaning, follow-up merge) that the Task-IR tests do not
+  yet mirror one-to-one. Retiring it is a coordinated test migration (see ROADMAP).
+- `Planner.create_plan` retained: it is the production informational fallback invoked by
+  `TaskPlanner.create_plan(..., legacy_planner=...)`.
+
+**User-visible impact.** None. No production behavior changed; the removed components were
+unreachable at runtime.
+
+**Verification.** Affected modules (`test_application_flow`, `test_named_applications`,
+`test_powershell_planning`, `test_text_entry`, `test_web`, `test_command_understanding`): pass.
+`unittest discover -s tests`: 1054 ran, 0 failed, 1 skipped (was 1061; −7 removed
+dead-component tests). The skip is the Windows-symlink-privilege test, unrelated to planning.
+
+## 2026-12-02 — Intent accuracy, evidence consistency, intent benchmark
+
+**Summary.** Fixed the 3 remaining reasoning failures with generalizable semantic
+improvements (no growing keyword lists, no weakened evidence policy) and added a
+category-based intent regression benchmark. Full suite now green.
+
+**Affected components & changes.**
+- `reasoning/task_interpreter.py` (`_extract_entities`): a search verb that appears
+  only inside the topic span ("write a poem about **search** engines", "compose an
+  essay about **search** technology") was treated as the request's operation and
+  cancelled the create path. The operation is now the leading verb: when an explicit
+  create verb governs, a topic-internal search token no longer turns a creative task
+  into a web search. A search verb before the topic connector still governs, so
+  "Search for MrBeast." and "Find the latest …" are unchanged. Fixes
+  `test_no_capability_is_selected_from_a_keyword_alone` and the creative category of
+  the new benchmark.
+- `reasoning/semantic_understanding.py`: (a) a yes/no "**did/do/does** <concrete
+  subject> <verb> …?" question asserts that a specific event/action occurred, so it
+  is a claim to verify, not stable knowledge — it is no longer short-circuited to
+  `unnecessary` and now requires evidence (fixes
+  `test_false_premise_is_checked_against_evidence`); (b) consolidated the duplicate
+  `_plan_wants_research` helper to import the single authoritative definition from
+  `reasoning/evidence_policy.py` (behaviorally identical; removes a drifting copy).
+- `tests/test_semantic_reasoning.py`: replaced the outdated
+  `test_preferred_entity_answer_discloses_missing_evidence` with
+  `test_entity_question_requires_evidence_consistently`. Rationale: an entity question
+  ("Who is MrBeast?") and its paraphrase "Search MrBeast." are the same request and
+  must share one evidence strategy; the equivalence guarantee
+  (`test_all_paraphrases_agree_on_the_evidence_strategy`) requires that strategy to be
+  `required`, so the earlier `preferred` expectation was internally inconsistent. The
+  replacement keeps the disclosure intent (`must_disclose_uncertainty`) and adds
+  coverage that the same request is answerable when evidence is present.
+- `tests/test_intent_understanding_benchmark.py` (new): category-based regression
+  benchmark over creative / research / informational / factual-verification /
+  context-dependent / multi-operation / ambiguous instructions, asserting structured
+  properties (goal, evidence requirement, selected capabilities, planned actions)
+  rather than exact strings.
+
+**Evidence policy note.** The three-tier policy is unchanged and now consistent:
+`unnecessary` (stable concepts/definitions), `preferred` (indirect "find out" requests),
+`required` (current / event-result / ranking / dynamic / factual-claim questions).
+No evidence requirement was weakened.
+
+**User-visible impact.** Creative requests no longer trigger web searches for a
+topic that merely contains a search word; yes/no historical claims are checked against
+evidence; the suite is internally consistent.
+
+**Verification.** `unittest discover -s tests`: 1061 ran, 0 failed, 1 skipped
+(was 3 failed). `npm --prefix frontend run build`: not re-run (no frontend change).
+
+## 2026-12-02 — Intelligence/reliability fixes: evidence fixtures + temporal clock
+
+**Summary.** Fixed 6 of 9 pre-existing test failures at HEAD (correctness/reliability) with
+small, targeted changes; no tests weakened, no production behavior loosened.
+
+**Affected components & changes.**
+- `reasoning/temporal_resolution.py`: the zero-confidence fallbacks
+  (`TemporalResolution(confidence=0.0)` in `resolve`) dropped the injected
+  `reference_time` and silently defaulted to the system clock. A request with no temporal
+  expression of its own (e.g. "Who won the NBA Finals?") therefore got today's date instead
+  of the resolved reference time, so the answer's freshness directive could mislabel a
+  completed current-year event. The fallbacks now carry `reference_time=self.reference_time`,
+  keeping a single temporal authority. Fixes
+  `test_reasoning_behavior.test_completed_current_year_event_is_not_labeled_future`.
+- `tests/test_task_pipeline_e2e.py`: the reasoning engine admits a web result only after
+  fetching the page ("a successful search is not evidence"), but five fixtures faked only
+  `web.search`. Added the required `web.fetch` doubles (and relaxed one `selected_tool`
+  assertion to accept the fetch that produced the evidence). This completes the fixtures to
+  the current contract; assertions on handoff/provenance are unchanged. Fixes the 5
+  `MultiTurnOutputHandoffTests` / `test_read_only_web_search_is_served_by_the_reasoning_engine`
+  failures.
+
+**User-visible impact.** A time-sensitive answer now uses the resolved reference date in its
+freshness directive (no false "future event" labeling). No other functional change.
+
+**Verification.** `unittest discover -s tests`: 1053 ran, **3 failed, 1 skipped** (was 9
+failed at HEAD; the 6 fixed are listed above). `npm --prefix frontend run build`: passes.
+The 3 remaining failures are pre-existing and documented in [ROADMAP.md](ROADMAP.md).
+
 ## 2026-12-02 — Documentation system + low-risk cleanup
 
 **Summary.** Established a living documentation system and removed verified dead/scratch files

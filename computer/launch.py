@@ -403,6 +403,8 @@ class ApplicationLaunchTool(Tool):
         output_schema={"pid": {"type": "integer"}, "executable": {"type": "string"}},
         permission_level=PermissionLevel.LOW_RISK,
         risk_level=RiskLevel.LOW,
+        # Launching twice opens a second window: a duplicate side effect.
+        retry_safe=False,
     )
 
     def execute(self, parameters: dict[str, Any]) -> ToolResult:
@@ -441,6 +443,8 @@ class NamedApplicationLaunchTool(Tool):
         output_schema={"pid": {"type": "integer"}, "application": {"type": "string"}, "executable": {"type": "string"}},
         permission_level=PermissionLevel.LOW_RISK,
         risk_level=RiskLevel.LOW,
+        # Launching twice opens a second window: a duplicate side effect.
+        retry_safe=False,
     )
 
     def execute(self, parameters: dict[str, Any]) -> ToolResult:

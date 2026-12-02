@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from config import REDACT_KEYS
-from models import ExecutionContext, PlannerDecision, StructuredIntent
+from models import ExecutionContext, PlannerDecision
 
 logger = logging.getLogger(__name__)
 
@@ -68,20 +68,13 @@ class PipelineTrace:
         self.intent_reading = reading
     def record_validation(self, validation: dict[str, Any]) -> None:
         self.validation = validation
-    def record_intent(self, structured: StructuredIntent) -> None:
+    def record_intent(self, task) -> None:
         self.intent = {
-            "intent": structured.intent,
-            "action": structured.action,
-            "target": structured.target,
-            "content_type": structured.content_type,
-            "topic": structured.topic,
-            "query": structured.query,
-            "destination": structured.destination,
-            "tone": structured.tone,
-            "length": structured.length,
-            "sort": structured.sort,
-            "confidence": structured.confidence,
-            "source": structured.source,
+            "goal": task.goal,
+            "task_type": task.task_type,
+            "entities": dict(task.entities or {}),
+            "confidence": task.confidence,
+            "source": task.source,
         }
 
     def record_plan(self, decision: PlannerDecision) -> None:

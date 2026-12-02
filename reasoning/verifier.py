@@ -153,11 +153,12 @@ class TaskVerifier:
             )
         if isinstance(output, dict) and output.get("characters"):
             # No read-back was possible: the character count proves delivery was
-            # requested, not that the text landed. Report it as sent, and say so.
+            # requested, not that the text landed. Report it as unverified and
+            # say so, rather than claiming a success Atlas did not observe.
             return VerificationOutcome(
                 "applications.write_text",
-                True,
-                "verified",
+                False,
+                "unverified",
                 f"Sent {output['characters']} characters to "
                 f"{output.get('application', 'the app')}; the control could not be read back.",
             )
@@ -275,18 +276,41 @@ class TaskVerifier:
 
     @staticmethod
     def _verify_path_written(output: Any) -> VerificationOutcome:
-        path = output.get("path") if isinstance(output, dict) else None
-        if path:
+        if not isinstance(output, dict):
             return VerificationOutcome(
-                "filesystem.write", True, "verified", f"Wrote file {path}."
+                "filesystem.write", False, "unverified", "No file path was returned."
             )
+        # A tool that reports the file is absent after writing is a verification
+        # failure, not a success. When the tool confirms existence, that is real
+        # evidence (an independent stat), not a repeat of its own success reply.
+        if output.get("exists") is False:
+            return VerificationOutcome(
+                "filesystem.write", False, "failed", "The file was not present after writing."
+            )
+        path = output.get("path")
+        if path:
+            detail = f"Wrote file {path}."
+            if output.get("content_verified") is True:
+                detail += " Read-back content matched."
+            return VerificationOutcome("filesystem.write", True, "verified", detail)
         return VerificationOutcome(
             "filesystem.write", False, "unverified", "No file path was returned."
         )
 
     @staticmethod
     def _verify_folder(output: Any) -> VerificationOutcome:
-        path = output.get("path") if isinstance(output, dict) else None
+        if not isinstance(output, dict):
+            return VerificationOutcome(
+                "filesystem.create_folder", False, "unverified", "No folder path was returned."
+            )
+        if output.get("exists") is False:
+            return VerificationOutcome(
+                "filesystem.create_folder",
+                False,
+                "failed",
+                "The folder was not present after creation.",
+            )
+        path = output.get("path")
         if path:
             verb = "Created" if output.get("created") else "Confirmed"
             return VerificationOutcome(
@@ -298,7 +322,18 @@ class TaskVerifier:
 
     @staticmethod
     def _verify_move(output: Any) -> VerificationOutcome:
-        destination = output.get("destination") if isinstance(output, dict) else None
+        if not isinstance(output, dict):
+            return VerificationOutcome(
+                "filesystem.move", False, "unverified", "No destination path was returned."
+            )
+        if output.get("destination_exists") is False:
+            return VerificationOutcome(
+                "filesystem.move",
+                False,
+                "failed",
+                "The destination is missing after the operation.",
+            )
+        destination = output.get("destination")
         if destination:
             return VerificationOutcome(
                 "filesystem.move", True, "verified", f"Destination is {destination}."

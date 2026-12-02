@@ -5,12 +5,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 from computer.filesystem import (
+    FilesystemCreateFolderTool,
     FilesystemListTool,
     FilesystemMetadataTool,
     FilesystemMoveTool,
     FilesystemReadTool,
     FilesystemSearchContentTool,
     FilesystemSearchTool,
+    FilesystemWriteTool,
 )
 from computer.applications import InstalledApplicationSearchTool
 from computer.launch import ApplicationLaunchTool
@@ -444,6 +446,42 @@ class ComputerToolTests(unittest.TestCase):
         names = {tool.metadata.name for tool in r.list_tools()}
         self.assertIn("computer.observe", names)
         self.assertIn("computer.windows", names)
+
+
+class FilesystemVerificationTests(unittest.TestCase):
+    """A filesystem write is only reported as done when it is verified on disk."""
+
+    def test_write_reports_verified_evidence_and_content_match(self):
+        from reasoning.verifier import TaskVerifier
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            result = FilesystemWriteTool(root=root).execute({"path": "note.txt", "text": "Atlas"})
+            self.assertTrue(result.success, result.error)
+            self.assertTrue(result.output["exists"])
+            self.assertTrue(result.output["content_verified"])
+            self.assertEqual((root / "note.txt").read_text(encoding="utf-8"), "Atlas")
+
+            outcome = TaskVerifier().verify("filesystem.write", result.output, success=True)
+            self.assertEqual(outcome.status, "verified")
+            self.assertIn("Read-back content matched", outcome.detail)
+
+    def test_write_refuses_to_overwrite_without_flag(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            tool = FilesystemWriteTool(root=root)
+            self.assertTrue(tool.execute({"path": "note.txt", "text": "one"}).success)
+            collision = tool.execute({"path": "note.txt", "text": "two"})
+            self.assertFalse(collision.success)
+            self.assertEqual((root / "note.txt").read_text(encoding="utf-8"), "one")
+
+    def test_create_folder_reports_existence(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            result = FilesystemCreateFolderTool(root=root).execute({"path": "sub"})
+            self.assertTrue(result.success, result.error)
+            self.assertTrue(result.output["exists"])
+            self.assertTrue((root / "sub").is_dir())
 
 
 if __name__ == "__main__":

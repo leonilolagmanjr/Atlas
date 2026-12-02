@@ -43,6 +43,12 @@ class ToolMetadata:
     #: Whether this tool exposes a structured observation for verification.
     #: When True the runtime may confirm the action actually took effect.
     verifiable: bool = False
+    #: Whether re-running this capability after an *uncertain* outcome is safe.
+    #: Read-only and idempotent tools (overwrite a file, re-run a search) are
+    #: safe. Non-idempotent external effects (typing into an app, launching a
+    #: process, running a shell command) are not: recovery must not repeat them
+    #: blindly, because the first attempt may have succeeded.
+    retry_safe: bool = True
     #: Names this capability can produce for later steps to reference, e.g.
     #: ("generated_text",). Used to document the variable/output contract.
     produces: tuple[str, ...] = ()

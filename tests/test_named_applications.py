@@ -8,21 +8,10 @@ from computer.launch import (
     _rank_registry_candidates,
     resolve_application_name,
 )
-from intent_classifier import IntentClassifier
 from planner import Planner
 
 
 class NamedApplicationTests(unittest.TestCase):
-    def test_discord_request_is_application_intent(self):
-        result = IntentClassifier().classify("Open Discord")
-
-        self.assertEqual(result.intent, "APPLICATION")
-
-    def test_arbitrary_named_application_request_is_application_intent(self):
-        result = IntentClassifier().classify("Launch Spotify")
-
-        self.assertEqual(result.intent, "APPLICATION")
-
     def test_discord_request_uses_named_launch_tool(self):
         decision = Planner().create_plan("Open Discord", intent="APPLICATION")
         step = decision.plan.steps[0]

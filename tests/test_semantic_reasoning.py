@@ -318,11 +318,23 @@ class AnswerabilityGateTests(unittest.TestCase):
         self.assertTrue(verdict.can_answer)
         self.assertEqual(verdict.status, "sufficient")
 
-    def test_preferred_entity_answer_discloses_missing_evidence(self):
+    def test_entity_question_requires_evidence_consistently(self):
+        # A factual entity question ("Who is MrBeast?") must use the same evidence
+        # strategy as its paraphrases ("Search MrBeast."), which is REQUIRED: with
+        # no usable evidence it must not be answered from model memory. This
+        # replaces the earlier "preferred" expectation, which conflicted with the
+        # paraphrase-equivalence guarantee
+        # (test_all_paraphrases_agree_on_the_evidence_strategy): an entity question
+        # and an explicit "search for it" are the same request and must not get
+        # different evidence treatment.
         _, decision, _, _ = self.pipeline.reason("Who is MrBeast?")
         verdict = self.pipeline.semantics.evaluate_answerability(decision, evidence_count=0)
-        self.assertTrue(verdict.can_answer)
+        self.assertFalse(verdict.can_answer)
         self.assertTrue(verdict.must_disclose_uncertainty)
+        # With usable evidence the same request is answerable (replacement
+        # coverage for the "discloses missing evidence" intent).
+        with_evidence = self.pipeline.semantics.evaluate_answerability(decision, evidence_count=2)
+        self.assertTrue(with_evidence.can_answer)
 
     def test_every_status_maps_to_an_explicit_action(self):
         from reasoning.evidence_policy import STATUS_ACTIONS

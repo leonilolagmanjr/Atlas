@@ -9,9 +9,9 @@ from models import (
     ExecutionContext,
     ExecutionPlan,
     ExecutionStep,
-    StructuredIntent,
     TaskStatus,
 )
+from models_task import Task
 from reasoning.recovery import RecoveryManager
 
 
@@ -94,7 +94,7 @@ class RecoveryTests(unittest.TestCase):
 
         context = ExecutionContext(
             user_input="search youtube for mrbeast videos",
-            structured_intent=StructuredIntent(intent="search", query="MrBeast"),
+            metadata={"task_object": Task(task_type="search", entities={"topic": "MrBeast"})},
         )
         context.errors.append("parameter rejected: query")
         context.metadata["failure_classification"] = classify_failure(context)

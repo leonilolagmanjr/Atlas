@@ -3,7 +3,6 @@ import unittest
 import urllib.request
 from unittest.mock import Mock, patch
 
-from intent_classifier import IntentClassifier
 from planner import Planner
 from web import (
     WebFetchTool, WebSearchTool, WebResult, _PublicRedirectHandler, _open_public,
@@ -39,10 +38,10 @@ class FakeResponse:
 
 class WebTests(unittest.TestCase):
     def test_latest_video_request_uses_web_search(self):
-        result = IntentClassifier().classify("What is the latest video from the Atlas channel?")
-        decision = Planner().create_plan(result.intent and "What is the latest video from the Atlas channel?", intent=result.intent)
+        decision = Planner().create_plan(
+            "What is the latest video from the Atlas channel?", intent="WEB_SEARCH"
+        )
 
-        self.assertEqual(result.intent, "WEB_SEARCH")
         self.assertEqual(decision.plan.steps[0].metadata["tool"], "web.search")
         self.assertIn("latest video", decision.plan.steps[0].metadata["parameters"]["query"])
 

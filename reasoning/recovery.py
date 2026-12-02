@@ -82,6 +82,16 @@ class RecoveryManager:
                 classification.get("category"),
             )
             return False
+        if step.metadata.get("uncertain") and not step.metadata.get("retry_safe", True):
+            # The action may already have taken effect (e.g. a timed-out write
+            # that actually landed). Repeating a non-idempotent action could
+            # duplicate the side effect, so stop and report the uncertainty.
+            logger.info(
+                "Refusing uncertain retry of non-idempotent step %s (%s)",
+                step.id,
+                step.metadata.get("tool"),
+            )
+            return False
 
         corrected = self._deterministic_correction(step, classification)
         strategy = "deterministic"
@@ -201,8 +211,8 @@ class RecoveryManager:
 
         from reasoning.prompts import RECOVERY_SYSTEM, recovery_user_prompt
 
-        structured = context.structured_intent
-        intent_json = json.dumps(structured.to_dict() if structured else {}, ensure_ascii=False)
+        task = context.metadata.get("task_object")
+        intent_json = json.dumps(task.to_dict() if task is not None else {}, ensure_ascii=False)
         
         # Include observations from working state for better recovery context
         observations_summary = self._get_observations_summary(context, step)

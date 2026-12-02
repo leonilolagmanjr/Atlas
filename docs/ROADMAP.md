@@ -35,10 +35,37 @@ promises or evidence of implemented capability.
 - Documentation system established under `docs/` with `AGENTS.md` and `SECURITY.md`; README
   configuration/module-map drift corrected.
 
+## Resolved (2026-12-02)
+
+The 3 pre-existing reasoning failures at `91eb42b` are fixed, and the legacy `StructuredIntent`
+planning/interpretation path is retired; `unittest discover -s tests` is now 1082 ran / 0 failed /
+4 skipped (1 symlink privilege + 3 live tests gated off). See [CHANGELOG.md](CHANGELOG.md):
+
+1. `test_no_capability_is_selected_from_a_keyword_alone` — a topic-internal search verb
+   ("…about **search** engines") no longer overrides an explicit create operation in
+   `task_interpreter._extract_entities`.
+2. `test_preferred_entity_answer_discloses_missing_evidence` — replaced by
+   `test_entity_question_requires_evidence_consistently`; the entity question and its
+   "Search …" paraphrase now share the required strategy, which is what the paraphrase
+   equivalence guarantee demands (the old `preferred` expectation was inconsistent).
+3. `test_false_premise_is_checked_against_evidence` — a yes/no "did/do/does …" claim with
+   a concrete subject is no longer treated as stable knowledge, so it requires evidence.
+
 ## Recommended next engineering step
 
-Remove the remaining dead/test-only planning code (`reasoning/interpreter.py` `SemanticInterpreter`,
-`intent_classifier.py` `IntentClassifier`, `Planner.plan_with_llm`) after confirming no external
-callers and updating their tests, so the Task-IR interpreter/validator/planner is the single
-planning path. This is a coordinated change (touches several test files) and is intentionally not
-bundled with the low-risk cleanup above.
+Phases 6–8 are complete: filesystem effects are verified on disk,
+`applications.write_text` is `unverified` without a read-back, tool calls are
+bounded by `TOOL_TIMEOUT_SECONDS`, an uncertain non-idempotent action is never
+repeated, background workers are capped and overlapping same-capability calls are
+refused, and the filesystem/Ollama/web integrations are verified live. Remaining
+reliability work is documented rather than built: a per-tool *interruption* (a
+timed-out synchronous tool keeps running in the background), a
+read-back-before-retry guard for `applications.write_text`, and live GUI
+launch/text-entry verification (manual-only here to avoid disturbing the desktop).
+The legacy `StructuredIntent` path is fully retired
+(2026-12-02): the `SemanticInterpreter` class, `Planner.create_plan(structured=...)`,
+`brain._structured_view`, the `StructuredIntent` model, and
+`ExecutionContext.structured_intent` are all removed. `classify_category`,
+`diagnostics.record_intent`, and `recovery` now consume the Task-IR `Task`
+directly, and `tests/test_command_understanding.py` exercises the Task-IR path. No
+further cleanup is required for that migration.

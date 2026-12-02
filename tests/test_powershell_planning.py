@@ -1,15 +1,9 @@
 import unittest
 
-from intent_classifier import IntentClassifier
 from planner import Planner
 
 
 class PowerShellPlanningTests(unittest.TestCase):
-    def test_memory_request_selects_computer_intent(self):
-        result = IntentClassifier().classify("Show me what applications are using the most RAM")
-
-        self.assertEqual(result.intent, "COMPUTER")
-
     def test_memory_request_uses_documented_powershell_tool(self):
         decision = Planner().create_plan(
             "Show me what applications are using the most RAM",

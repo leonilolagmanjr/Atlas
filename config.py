@@ -157,6 +157,17 @@ INTERPRETER_CONFIDENCE_THRESHOLD: float = 0.75
 CLARIFICATION_CONFIDENCE_THRESHOLD: float = 0.45
 # Bounded recovery: maximum LLM-assisted replan attempts per request.
 MAX_RECOVERY_ATTEMPTS: int = 2
+# Per-tool execution timeout (seconds). A synchronous tool that exceeds this is
+# reported as a timeout; the underlying call is NOT forcibly stopped (see
+# docs/ARCHITECTURE.md). Set to 0 to disable the bound.
+TOOL_TIMEOUT_SECONDS: float = 30.0
+# Per-capability timeout overrides (seconds), e.g. {"web.research": 45.0}.
+# A capability absent here uses TOOL_TIMEOUT_SECONDS.
+TOOL_TIMEOUT_OVERRIDES: dict[str, float] = {}
+# Upper bound on tool calls that may still be running in the background after a
+# timeout. Prevents unbounded thread accumulation and overlapping invocations of
+# the same capability. When exceeded, new calls are refused (not queued).
+MAX_BACKGROUND_TOOL_WORKERS: int = 8
 # Emit a structured per-stage diagnostic trace for every request.
 DEBUG_PIPELINE: bool = False
 # Keys redacted from diagnostic traces before they are logged.

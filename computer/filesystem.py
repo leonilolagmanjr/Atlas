@@ -16,6 +16,12 @@ import config
 from tools.base import PermissionLevel, RiskLevel, Tool, ToolMetadata, ToolResult
 
 
+def _normalize_newlines(text: str) -> str:
+    """Collapse CRLF/CR to LF so a read-back compares equal across platforms."""
+
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 class _BoundedFilesystemTool(Tool):
     _MAX_WALK_ENTRIES = 10_000
     _MAX_WALK_SECONDS = 5.0
@@ -451,10 +457,33 @@ class FilesystemWriteTool(_BoundedFilesystemTool):
                 )
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
+            # Verify the write actually landed: the file must exist and its
+            # content must match what was requested. A tool that only returns
+            # success would let a silently-dropped write be reported as done.
+            exists = path.is_file()
+            size = path.stat().st_size if exists else 0
+            content_verified = False
+            if exists:
+                try:
+                    written = path.read_text(encoding="utf-8")
+                    content_verified = _normalize_newlines(written) == _normalize_newlines(text)
+                except OSError:
+                    content_verified = False
+            if not exists or not content_verified:
+                return ToolResult.failure(
+                    f"File write could not be verified: {path} "
+                    + ("was not created." if not exists else "content did not match what was written."),
+                    recoverable=True,
+                )
             return ToolResult(
                 success=True,
                 status="completed",
-                output={"path": str(path), "bytes": len(text.encode("utf-8"))},
+                output={
+                    "path": str(path),
+                    "bytes": size,
+                    "exists": True,
+                    "content_verified": True,
+                },
             )
         except (KeyError, OSError, ValueError) as exc:
             return ToolResult.failure(str(exc), recoverable=True)
@@ -479,10 +508,16 @@ class FilesystemCreateFolderTool(_BoundedFilesystemTool):
             path = self._path(str(parameters["path"]))
             existed = path.exists()
             path.mkdir(parents=True, exist_ok=True)
+            exists = path.is_dir()
+            if not exists:
+                return ToolResult.failure(
+                    f"Folder creation could not be verified: {path} is not a directory.",
+                    recoverable=True,
+                )
             return ToolResult(
                 success=True,
                 status="completed",
-                output={"path": str(path), "created": not existed},
+                output={"path": str(path), "created": not existed, "exists": True},
             )
         except (KeyError, OSError, ValueError) as exc:
             return ToolResult.failure(str(exc), recoverable=True)
@@ -520,10 +555,19 @@ class FilesystemMoveTool(_BoundedFilesystemTool):
                 )
             destination.parent.mkdir(parents=True, exist_ok=True)
             source.replace(destination)
+            if not destination.exists():
+                return ToolResult.failure(
+                    f"Move could not be verified: {destination} is missing after the move.",
+                    recoverable=True,
+                )
             return ToolResult(
                 success=True,
                 status="completed",
-                output={"source": str(source), "destination": str(destination)},
+                output={
+                    "source": str(source),
+                    "destination": str(destination),
+                    "destination_exists": True,
+                },
             )
         except (KeyError, OSError, ValueError) as exc:
             return ToolResult.failure(str(exc), recoverable=True)
@@ -563,10 +607,19 @@ class FilesystemCopyTool(_BoundedFilesystemTool):
                 )
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, destination)
+            if not destination.exists():
+                return ToolResult.failure(
+                    f"Copy could not be verified: {destination} is missing after the copy.",
+                    recoverable=True,
+                )
             return ToolResult(
                 success=True,
                 status="completed",
-                output={"source": str(source), "destination": str(destination)},
+                output={
+                    "source": str(source),
+                    "destination": str(destination),
+                    "destination_exists": True,
+                },
             )
         except (KeyError, OSError, ValueError, shutil.Error) as exc:
             return ToolResult.failure(str(exc), recoverable=True)
