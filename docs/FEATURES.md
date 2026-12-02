@@ -47,6 +47,9 @@ Classifications used here:
 | Recommendation evidence policy (market-dependent recommendations require evidence; general advice stays local) | Implemented and verified |
 | Multi-part research (decompose a request into information requirements, research each, track coverage, disclose unsupported parts) | Implemented and verified |
 | Semantic source relevance & quality (local sentence-embedding scoring of subject / requested-information / evidence; off-topic or subject-mismatched pages rejected with a recorded reason; requirement coverage gated on the subject) | Implemented and verified |
+| Evidence organization for synthesis (fetched page preferred over its snippet; syndicated/near-duplicate sources collapsed before the answer prompt) | Implemented and verified |
+| Claim-level support states (supported / partially supported / contradicted / unsupported; proper-noun and numeric/date claims; calibrated qualification note) | Implemented and verified |
+| Advanced claim verification (compound-sentence splitting; relation/role/result/negation claims; source-tagged passage matching; five support states incl. insufficient_evidence; contradiction detection beyond years; deterministic correction of contradicted values with one re-verification; claim-level citations) | Implemented and verified |
 
 ## Tools and execution
 

@@ -44,8 +44,8 @@ repository root.
 | `reasoning/query_router.py`, `reasoning/source_selector.py` | Routing signals, ordered source plans |
 | `reasoning/requirements.py` | Deterministic multi-part decomposition into information requirements + subject-gated coverage matching |
 | `reasoning/relevance.py` | Hybrid source relevance: distinct subject / question / evidence / sufficiency signals; semantic (local sentence-embedding) when an embedder is supplied, lexical overlap otherwise; records per-source admission reasons |
-| `reasoning/claim_verification.py` | Deterministic claim-support check: proper-noun claims in an answer vs. retrieved evidence |
-| `reasoning/evidence_manager.py`, `reasoning/evidence_gate.py`, `reasoning/evidence_policy.py`, `evidence_models.py` | Evidence collection, sufficiency, gating policy, evidence models |
+| `reasoning/claim_verification.py` | Claim extraction (ordinary/compound/negated/relation/numeric) + source-tagged evidence matching, five support states, general contradiction detection, deterministic correction of contradicted values, and claim-level citations |
+| `reasoning/evidence_manager.py`, `reasoning/evidence_gate.py`, `reasoning/evidence_policy.py`, `evidence_models.py` | Evidence collection, sufficiency, gating policy, evidence models; prompt rendering keeps the richest source and collapses syndicated duplicates |
 | `reasoning/answer_generator.py`, `reasoning/synthesis.py`, `reasoning/self_introspection.py`, `reasoning/diagnostics.py` | Answer modes, synthesis, self-description, pipeline trace; appends a language-preservation directive to every answer prompt |
 | `reasoning/task_validator.py`, `reasoning/task_planner.py` | Validation and dependency-ordered planning |
 | `reasoning/verifier.py`, `reasoning/recovery.py` | Verification and bounded recovery |

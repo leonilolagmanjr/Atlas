@@ -77,6 +77,20 @@ are not recommendations). Phase 13 adds `tests/test_requirements.py`
 off-topic rejection, short-but-relevant admission, and subject-gated
 `covered_by`).
 
+Phase 15 adds `tests/test_research_synthesis.py`, a deterministic research
+benchmark: subject preservation (NBA Finals with dictionary/currency results,
+follow-up, Bart Simpson), search relevance, evidence organization (snippet/page
+dedupe, syndicated collapse), claim support states, temporal query building,
+multi-part coverage, and original cited synthesis.
+
+Phase 16 adds `tests/test_claim_verification_advanced.py` (35 tests): claim
+extraction (ordinary/compound/negated/relation), source-tagged evidence matching,
+five support states, general contradiction detection (dates/numbers/results/roles/
+negation) with legitimate differences preserved, source reliability, claim-level
+citation attribution, deterministic answer correction with one re-verification, and
+the required regression scenarios (Bart Simpson, conflicting results/statistics,
+unsupported relationships, mixed accuracy, citation mismatch).
+
 ## Manual smoke
 
 `scripts/smoke_conversation.py` drives a live conversation through the real app (temporary

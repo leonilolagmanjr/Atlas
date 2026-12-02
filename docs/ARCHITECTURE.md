@@ -92,7 +92,19 @@ must appear, content validation must pass, and `reasoning/relevance.py` scores t
 page on distinct signals (subject, requested-information, evidence usefulness,
 sufficiency) — semantic when a local sentence-embedding embedder is supplied
 (`Brain` passes `lazy_embed`), lexical otherwise. Off-topic or subject-mismatched
-pages are rejected with a reason recorded in `task.context`.
+pages are rejected with a reason recorded in `task.context`. The same relevance
+gate is applied in the iterative (`web.research`) path. Before synthesis,
+`EvidenceManager.render_for_prompt` keeps the richest item per source (the fetched
+page over its snippet) and collapses near-duplicate syndicated copies, so the
+answer generator receives organized evidence rather than a raw dump. Claim
+verification (`reasoning/claim_verification.py`) extracts ordinary, compound,
+negated, relation/role/result and numeric/date claims, matches each against
+source-tagged passages (an entity mention is not proof), and classifies it as
+supported / partially supported / contradicted / unsupported / insufficient_evidence.
+`_finish` corrects contradicted numeric/date values from the supporting source,
+re-verifies the corrected answer once (no model regeneration loop), records
+claim-level citations, and adds a calibrated qualification note for what remains
+unresolved.
 `SemanticReasoning` escalates a market-dependent recommendation ("which laptop
 should I buy") to required evidence, while general advice stays local. A multi-part
 request is decomposed (`reasoning/requirements.py`) into information requirements;

@@ -53,7 +53,7 @@ planning/interpretation path is retired; `unittest discover -s tests` is now 111
 
 ## Recommended next engineering step
 
-Phases 6–14 are complete: filesystem effects are verified on disk,
+Phases 6–16 are complete: filesystem effects are verified on disk,
 `applications.write_text` is `unverified` without a read-back and is read back
 before any retry, tool calls are bounded by `TOOL_TIMEOUT_SECONDS`, an uncertain
 non-idempotent action is never repeated, background workers are capped and
@@ -63,8 +63,12 @@ guards semantic distinctions/constraints/entities, market-dependent
 recommendations require evidence, multi-part requests are decomposed and each part
 researched with coverage disclosure, retrieved sources are scored on distinct
 semantic relevance signals (subject / requested-information / evidence) with
-subject-gated requirement coverage, and the filesystem/Ollama/web integrations
-are verified live. Remaining reliability work is documented rather than built:
+subject-gated requirement coverage, evidence is organized for synthesis (page over
+snippet, syndicated copies collapsed) and claims are classified into support states
+(supported / partial / contradicted / unsupported / insufficient) with general
+contradiction detection and deterministic correction of contradicted values, and the filesystem/Ollama/web
+integrations are verified live. Remaining reliability work is documented rather
+than built:
 the Conversation/Research duplicate-output
 ownership fix, a per-tool *interruption* (a timed-out synchronous tool keeps running
 in the background), and live GUI launch/text-entry verification (manual-only here

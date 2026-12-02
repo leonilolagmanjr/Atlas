@@ -18,7 +18,9 @@ from config import (
 from knowledge_search import retrieve
 from models_task import Task, EvidenceState, EvidenceSource
 from reasoning.answer_generator import Answer, AnswerGenerator
-from reasoning.claim_verification import assess_claim_support
+from reasoning.claim_verification import (
+    Passage, assess_claims, correct_answer, qualification_note,
+)
 from reasoning.requirements import decompose_requirements
 from reasoning.relevance import evaluate as evaluate_relevance
 from reasoning.evidence_gate import EvidenceGate
@@ -1107,6 +1109,29 @@ class ReasoningEngine:
                 # cited.
                 continue
 
+            # Hybrid semantic relevance (same signals as the non-iterative path):
+            # a page that passes content validation but does not address the
+            # requested subject is still not evidence. The reason is recorded so a
+            # failed research run can be diagnosed.
+            relevance = evaluate_relevance(
+                source.content,
+                subject=evidence_state.target,
+                requirement=evidence_state.target,
+                embed=self._embed,
+            )
+            if not relevance.admitted:
+                evidence_state.last_rejection_reason = relevance.reason
+                task.context.setdefault("rejected_sources", []).append(
+                    {
+                        "url": source.url,
+                        "reason": relevance.reason,
+                        "relevance": relevance.to_dict(),
+                    }
+                )
+                logging.debug(f"Source {source.url} rejected: {relevance.reason}")
+                continue
+            source.relevance_score = relevance.question
+
             # Add to evidence state
             evidence_state.add_source(source)
 
@@ -1387,6 +1412,25 @@ class ReasoningEngine:
         
         return False
 
+    @staticmethod
+    def _evidence_passages(evidence: EvidenceManager) -> list[Passage]:
+        """Turn retrieved evidence into source-tagged passages for verification."""
+
+        passages: list[Passage] = []
+        for item in evidence.ranked():
+            if item.source_type is SourceType.MODEL:
+                continue
+            published = item.published_at or (item.metadata or {}).get("published") or ""
+            passages.append(
+                Passage(
+                    text=item.content,
+                    source=item.source_identifier,
+                    reliability=item.weight(),
+                    published=str(published),
+                )
+            )
+        return passages
+
     def _finish(self, answer: Answer, decision: ReasoningDecision, evidence: EvidenceManager,
                 run: _Run, task: Task) -> Answer:
         decision.response_mode = answer.mode
@@ -1409,13 +1453,20 @@ class ReasoningEngine:
             logger.info("reasoning stage=%s iteration=%s detail=%s", step.stage.value, step.iteration, step.detail)
         if CLAIM_VERIFICATION_ENABLED and answer.mode is ResponseMode.WEB_RESEARCH \
                 and evidence.has(SourceType.WEB) and (answer.text or "").strip():
-            assessment = assess_claim_support(answer.text, evidence.render_for_prompt())
+            passages = self._evidence_passages(evidence)
+            assessment = assess_claims(answer.text, passages)
+            corrected, corrections = correct_answer(answer.text, assessment)
+            if corrected != answer.text:
+                # Deterministic correction, then one bounded re-verification of the
+                # corrected text (never a model regeneration loop).
+                answer.text = corrected
+                assessment = assess_claims(answer.text, passages)
             answer.metadata["claim_support"] = assessment.to_dict()
-            if assessment.has_unsupported and not _HEDGE_RE.search(answer.text):
-                answer.text = answer.text.rstrip() + (
-                    "\n\nNote: some specific details above could not be confirmed "
-                    "from the retrieved sources."
-                )
+            if corrections:
+                answer.metadata["claim_corrections"] = corrections
+            note = qualification_note(assessment)
+            if note and not _HEDGE_RE.search(answer.text):
+                answer.text = answer.text.rstrip() + note
         coverage = task.context.get("requirement_coverage") if task is not None else None
         if answer.mode is ResponseMode.WEB_RESEARCH and isinstance(coverage, dict):
             missing = [text for text, status in coverage.items() if status != "covered"]

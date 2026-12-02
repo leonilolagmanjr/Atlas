@@ -3,6 +3,75 @@
 Record of meaningful completed changes. Newest first. Each entry: date, summary, affected
 components, user-visible impact, and verification performed. Proposed work is not recorded here.
 
+## 2026-12-02 — Phase 16: advanced claim verification & contradiction resolution
+
+**Summary.** Made claim verification a real part of answer generation (no second
+verification engine). Extraction now covers ordinary factual statements,
+relationships/roles/results, negation and numeric/date claims, and splits compound
+sentences. Each claim is matched to source-tagged passages and classified as
+supported / partially_supported / contradicted / unsupported / insufficient_evidence.
+Contradiction detection goes beyond years (numbers, event results, roles,
+negation) while different subjects are not treated as conflicts. Contradicted
+numeric/date values are corrected deterministically from the supporting source and
+the corrected answer is re-verified once (no model regeneration loop); remaining
+problems are qualified with a calibrated note. Claim-level citations record the
+source that actually supports each claim.
+
+**Root causes.**
+- Extraction was proper-noun/numeric only and did not split compound sentences.
+- Matching ignored source identity, so an entity mention could look like support.
+- Contradiction detection only handled differing years.
+- Verification ran after the answer was final and only appended a generic note.
+
+**Implementation (existing components only).**
+- `reasoning/claim_verification.py`: `Passage`, `Claim`, `ClaimResult`,
+  `ClaimAssessment`; `extract_claims`, `assess_claims`, `correct_answer`,
+  `qualification_note`; `assess_claim_support`/`ClaimSupport` kept for compatibility.
+- `reasoning/reasoning_engine.py`: `_evidence_passages` builds source-tagged
+  passages; `_finish` verifies, corrects contradicted numeric/date claims, re-verifies
+  once, stores `claim_support`/`claim_corrections`, and adds a calibrated note.
+- `tests/test_claim_verification_advanced.py`: 35 deterministic tests (extraction,
+  matching, contradictions, reliability, citations, correction, scenarios).
+
+**Verification.** `unittest discover -s tests`: 1176 run, 0 failures, 4 skipped
+(35 new). `npm --prefix frontend run build`: success. Live Ollama/web: see report.
+
+## 2026-12-02 — Phase 15: intelligent research, evidence synthesis & answer generation
+
+**Summary.** Improved the existing research-to-answer pipeline (no second engine):
+evidence is organized before synthesis, claim verification now classifies claims
+into support states (supported / partially / contradicted / unsupported) and
+checks numeric/date claims, the iterative web path applies the same hybrid
+semantic relevance as the non-iterative path, and a deterministic research
+benchmark was added. Production change.
+
+**Root causes.**
+- The answer generator received an unstructured dump: the same source appeared
+  twice (search-result snippet + fetched page) and syndicated copies repeated.
+- Claim verification only checked proper-noun presence, so ordinary factual and
+  numeric claims, and contradictions, were never flagged.
+- The iterative (`web.research`) path validated content but did not apply the
+  Phase 14 semantic relevance, so off-topic pages could still be admitted there.
+
+**Implementation (existing components only).**
+- `reasoning/evidence_manager.py`: `render_for_prompt` keeps the richest item per
+  source (fetched page over its snippet) and collapses near-duplicate syndicated
+  content, so synthesis sees organized evidence.
+- `reasoning/claim_verification.py`: `ClaimSupport` now carries
+  `partially_supported`, `contradicted`, `states`, and `needs_qualification`;
+  numeric/date claims are checked and a differing year is a contradiction.
+- `reasoning/reasoning_engine.py`: `_perform_web_search_and_fetch` applies
+  `evaluate_relevance` (semantic when an embedder is supplied) and records
+  rejection reasons; `_finish` emits a calibrated note (contradiction vs.
+  partial vs. unsupported) instead of a single generic caveat.
+- `tests/test_research_synthesis.py`: deterministic benchmark (subject
+  preservation incl. NBA/dictionary/currency, relevance, evidence organization,
+  claim states, temporal queries, multi-part coverage, original synthesis).
+
+**Verification.** `unittest discover -s tests`: 1141 run, 0 failures, 4 skipped
+(15 new in `tests/test_research_synthesis.py`). `npm --prefix frontend run build`:
+success. Live Ollama/web validation: see final report (external services).
+
 ## 2026-12-02 — Phase 14: semantic evidence relevance & source quality
 
 **Summary.** Reused the existing local sentence-embedding model to score retrieved

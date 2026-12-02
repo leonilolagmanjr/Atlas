@@ -115,6 +115,7 @@ class EvidenceManager:
             "untrusted": True,
             "title": output.get("title"),
             "truncated": bool(output.get("truncated")),
+            "fetched": True,
         }
         if thumbnail_url:
             metadata["thumbnail_url"] = thumbnail_url
@@ -333,13 +334,45 @@ class EvidenceManager:
     # -- rendering ----------------------------------------------------------------
 
     def render_for_prompt(self, *, exclude: SourceType | None = None) -> str:
-        """Render evidence as fenced, labelled data for a prompt."""
+        """Render evidence as fenced, labelled data for a prompt.
+
+        The same source is often recorded twice - once as a search-result snippet
+        (``add_web_results``) and once as the fetched page (``add_web_page``) - and
+        syndicated copies repeat the same text under different URLs. Rendering both
+        would hand the answer generator an unstructured, repetitive dump. So the
+        richest item per identifier is kept (the fetched page over its snippet), and
+        near-duplicate content (a syndicated copy) is collapsed to one block.
+        """
+
+        # Collapse to the richest item per source identifier (page over snippet).
+        richest: dict[str, EvidenceItem] = {}
+        order: list[str] = []
+        for item in self.ranked():
+            key = item.source_identifier or item.content[:120]
+            if key not in richest:
+                richest[key] = item
+                order.append(key)
+            else:
+                current = richest[key]
+                # A fetched page always beats its own search-result snippet.
+                if item.metadata.get("fetched") and not current.metadata.get("fetched"):
+                    richest[key] = item
+                elif item.metadata.get("fetched") == current.metadata.get("fetched") \
+                        and len(item.content) > len(current.content):
+                    richest[key] = item
 
         blocks: list[str] = []
         used = 0
-        for item in self.ranked():
+        seen_content: set[str] = set()
+        for key in order:
+            item = richest[key]
             if exclude is not None and item.source_type is exclude:
                 continue
+            # Collapse syndicated copies: same leading content under a new URL.
+            fingerprint = item.content[:200].casefold()
+            if fingerprint and fingerprint in seen_content:
+                continue
+            seen_content.add(fingerprint)
             label = f"[{item.source_type.value}] {item.source_identifier}".strip()
             body = item.content
             if item.untrusted:
